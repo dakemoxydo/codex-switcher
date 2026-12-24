@@ -104,6 +104,7 @@ pub fn run() {
             // Usage
             get_usage,
             commands::routing::check_routing,
+            commands::routing::stop_routing,
             get_account_usage_stats,
             get_account_reset_credits,
             refresh_account_metadata,

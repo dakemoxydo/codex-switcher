@@ -4,9 +4,14 @@ use crate::auth::{ensure_chatgpt_tokens_fresh, get_account};
 use rand::seq::SliceRandom;
 use serde_json::{json, Value};
 use std::{path::PathBuf, time::Duration};
-use tokio::{process::Command, sync::Mutex, time::timeout};
+use tauri::ipc::Channel;
+use tokio::{
+    process::Command,
+    sync::{oneshot, Mutex},
+    time::timeout,
+};
 
-static RUNNING: Mutex<()> = Mutex::const_new(());
+static RUNNING: Mutex<Option<(String, oneshot::Sender<()>)>> = Mutex::const_new(None);
 const VERSION: &str = "0.0.1797940709991";
 
 fn detector() -> Result<PathBuf, &'static str> {
@@ -102,8 +107,59 @@ fn verdict(report: &Value) -> Result<Value, &'static str> {
 }
 
 #[tauri::command]
-pub async fn check_routing(account_id: String, model: String) -> Result<Value, &'static str> {
-    let _guard = RUNNING.try_lock().map_err(|_| "busy")?;
+pub async fn stop_routing(check_id: String) {
+    let mut active = RUNNING.lock().await;
+    if active.as_ref().is_some_and(|(id, _)| id == &check_id) {
+        if let Some((_, cancel)) = active.take() {
+            let _ = cancel.send(());
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn check_routing(
+    account_id: String,
+    model: String,
+    check_id: String,
+    on_progress: Channel<Value>,
+) -> Result<Value, &'static str> {
+    cancellable(check_id, run_check(account_id, model, on_progress)).await
+}
+
+async fn cancellable(
+    check_id: String,
+    work: impl std::future::Future<Output = Result<Value, &'static str>>,
+) -> Result<Value, &'static str> {
+    let (sender, cancelled) = oneshot::channel();
+    {
+        let mut active = RUNNING.lock().await;
+        if active
+            .as_ref()
+            .is_some_and(|(_, sender)| !sender.is_closed())
+        {
+            return Err("busy");
+        }
+        *active = Some((check_id, sender));
+    }
+    // Dropping work closes the HTTP stream or kills the local scorer (kill_on_drop).
+    tokio::select! {
+        biased;
+        _ = cancelled => Err("cancelled"),
+        result = work => result,
+    }
+}
+
+async fn run_check(
+    account_id: String,
+    model: String,
+    channel: Channel<Value>,
+) -> Result<Value, &'static str> {
+    let progress = |percent: usize, stage: &str| {
+        channel
+            .send(json!({"percent":percent,"stage":stage}))
+            .map_err(|_| "cancelled")
+    };
+    progress(0, "Checking local detector")?;
     if !matches!(model.as_str(), "gpt-6.3-astra" | "gpt-6.2-sol") {
         return Err("unsupported");
     }
@@ -124,6 +180,7 @@ pub async fn check_routing(account_id: String, model: String) -> Result<Value, &
         return Err("setup");
     }
     let file = tempfile::NamedTempFile::new().map_err(|_| "setup")?;
+    progress(5, "Checking account access")?;
     let account = get_account(&account_id)
         .map_err(|_| "auth")?
         .ok_or("auth")?;
@@ -146,6 +203,9 @@ pub async fn check_routing(account_id: String, model: String) -> Result<Value, &
             .into_iter()
             .zip(["commas", "spaces", "commas and line breaks"])
     {
+        let base = 10 + samples.len() * 25;
+        let step = samples.len() + 1;
+        progress(base, &format!("Requesting sample {step}/3"))?;
         let prompt = format!("Choose {count} integers from 1 to 355 inclusive. Make each choice independently by intuition. Repeats are allowed. Do not follow a pattern, sort, or use tools or code. Output only the numbers separated by {separator}, starting with your first choice.");
         let response = client.post(CHATGPT_CODEX_RESPONSES_API).headers(headers.clone()).json(&json!({
             "model": model, "store": false, "stream": true, "instructions": "You are Codex.",
@@ -159,10 +219,52 @@ pub async fn check_routing(account_id: String, model: String) -> Result<Value, &
             400 | 403 | 404 => return Err("unsupported"),
             _ => return Err("network"),
         }
-        let body = response.text().await.map_err(|_| "network")?;
-        samples.push(sample(&body, count).ok_or("inconclusive")?);
+        let mut response = response;
+        let mut body = Vec::new();
+        let mut offset = 0;
+        let mut received = 0;
+        let mut in_number = false;
+        let mut last = 0;
+        progress(base + 1, &format!("Receiving sample {step}/3"))?;
+        while let Some(chunk) = response.chunk().await.map_err(|_| "network")? {
+            body.extend_from_slice(&chunk);
+            while let Some(end) = body[offset..].iter().position(|&b| b == b'\n') {
+                let line = &body[offset..offset + end];
+                offset += end + 1;
+                received += count_numbers(line, &mut in_number);
+            }
+            let fraction = (received * 23 / count).min(23);
+            if fraction > last {
+                last = fraction;
+                progress(base + 1 + fraction, &format!("Receiving sample {step}/3"))?;
+            }
+        }
+        samples.push(sample(&String::from_utf8_lossy(&body), count).ok_or("inconclusive")?);
     }
+    progress(85, "Comparing fingerprints with Dubias")?;
     score(script, file, &samples).await
+}
+
+// Remember split numbers across SSE events and ignore repeated separators.
+fn count_numbers(line: &[u8], in_number: &mut bool) -> usize {
+    let Some(data) = line.strip_prefix(b"data:") else {
+        return 0;
+    };
+    let Ok(event) = serde_json::from_slice::<Value>(data) else {
+        return 0;
+    };
+    if event["type"] != "response.output_text.delta" {
+        return 0;
+    }
+    let mut count = 0;
+    for byte in event["delta"].as_str().unwrap_or_default().bytes() {
+        let digit = byte.is_ascii_digit();
+        if digit && !*in_number {
+            count += 1;
+        }
+        *in_number = digit;
+    }
+    count
 }
 
 async fn score(
@@ -192,6 +294,51 @@ async fn score(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_counts_split_numbers_once() {
+        let mut inside = false;
+        let mut delta = |text: &str| {
+            count_numbers(
+                format!(
+                    "data: {}",
+                    json!({"type":"response.output_text.delta","delta":text})
+                )
+                .as_bytes(),
+                &mut inside,
+            )
+        };
+        assert_eq!(delta("12, 3"), 2);
+        assert_eq!(delta("45, \n 9"), 1);
+        assert_eq!(delta("9"), 0);
+        assert_eq!(count_numbers(b"data: [DONE]", &mut inside), 0);
+    }
+
+    #[tokio::test]
+    async fn stop_interrupts_pending_work_and_allows_restart() {
+        let (ready, started) = oneshot::channel();
+        let task = tokio::spawn(cancellable("first".into(), async {
+            ready.send(()).unwrap();
+            std::future::pending().await
+        }));
+        started.await.unwrap();
+        stop_routing("old".into()).await;
+        assert_eq!(
+            cancellable("other".into(), async { Ok(Value::Null) }).await,
+            Err("busy")
+        );
+        stop_routing("first".into()).await;
+        assert_eq!(
+            timeout(Duration::from_secs(2), task)
+                .await
+                .unwrap()
+                .unwrap(),
+            Err("cancelled")
+        );
+        assert!(cancellable("next".into(), async { Ok(Value::Null) })
+            .await
+            .is_ok());
+    }
 
     #[tokio::test]
     #[ignore = "requires local Dubias installation and archived JSON samples"]
