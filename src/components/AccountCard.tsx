@@ -40,6 +40,7 @@ interface AccountCardProps {
   appRunning?: boolean;
   warmingUp?: boolean;
   masked?: boolean;
+  searchResult?: boolean;
   onToggleMask?: () => void;
   autoWarmupEnabled?: boolean;
   autoWarmupManagedByAll?: boolean;
@@ -127,7 +128,8 @@ export function AccountCard({
   switchDisabled,
   appRunning = false,
   warmingUp,
-  masked = false,
+  masked: maskEnabled = false,
+  searchResult = false,
   onToggleMask,
   autoWarmupEnabled = false,
   autoWarmupManagedByAll = false,
@@ -324,6 +326,7 @@ export function AccountCard({
     return () => window.clearTimeout(timer);
   }, [loadResetCredits, resetCreditsError, resetCreditsFailures]);
 
+  const masked = maskEnabled && (!searchResult || managing);
   const controls = (!dashboard || managing) && (
     <>
       <div className="sw-identity">
@@ -372,9 +375,9 @@ export function AccountCard({
               <button
                 onClick={onToggleMask}
                 className="p-1 text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
-                title={masked ? "Show info" : "Hide info"}
+                title={maskEnabled ? "Show info" : "Hide info"}
               >
-                <MaskIcon masked={masked} />
+                <MaskIcon masked={maskEnabled} />
               </button>
             )}
             {/* Plan badge */}

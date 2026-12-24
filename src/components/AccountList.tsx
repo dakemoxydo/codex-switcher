@@ -24,7 +24,6 @@ export type AccountLayout = "dashboard" | "grid" | "list";
 
 export interface ViewOptions {
   listToolbar: HTMLDivElement | null;
-  maskedIds: ReadonlySet<string>;
   layout: AccountLayout;
   onLayoutChange: (layout: AccountLayout) => void;
   refresh: { busy: boolean; run: () => void };
@@ -194,7 +193,6 @@ export function AccountList<T extends ListedAccount>({
   label,
   emptyHint,
   listToolbar,
-  maskedIds,
   searchQuery,
   onSearchChange,
   sort,
@@ -214,8 +212,7 @@ export function AccountList<T extends ListedAccount>({
     () => sortAccounts(accounts.filter((account) => account !== activeAccount), shownSort),
     [accounts, activeAccount, shownSort]
   );
-  const matches = (account: T) => !normalizedQuery ||
-    (!maskedIds.has(account.id) && matchesSearch(account, normalizedQuery));
+  const matches = (account: T) => matchesSearch(account, normalizedQuery);
   const visibleOtherAccounts = otherAccounts.filter(matches);
   const isActiveVisible = activeAccount !== undefined && matches(activeAccount);
   const visible = isActiveVisible ? [activeAccount, ...visibleOtherAccounts] : visibleOtherAccounts;

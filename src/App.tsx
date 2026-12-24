@@ -1677,7 +1677,6 @@ function App() {
   const [listToolbar, setListToolbar] = useState<HTMLDivElement | null>(null);
   const listControls = {
     listToolbar,
-    maskedIds: activeExternalProvider ? providerMaskedIds : maskedAccounts,
     layout,
     refresh: { busy: shownApp.isRefreshing, run: shownApp.onRefresh },
     auto: activeExternalProvider ? {
@@ -2153,6 +2152,7 @@ function App() {
                 autoWarmupRunningIds.has(account.id)
               }
               masked={maskedAccounts.has(account.id)}
+              searchResult={!!listControls.searchQuery?.trim()}
               onToggleMask={() => toggleMask(account.id)}
               autoWarmupEnabled={autoWarmupAllEnabled || autoWarmupAccountIds.has(account.id)}
               autoWarmupManagedByAll={autoWarmupAllEnabled}

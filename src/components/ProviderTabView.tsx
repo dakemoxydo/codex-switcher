@@ -402,6 +402,7 @@ export function ProviderTabView({
         // Only a switch of the desktop app has to close it
         appRunning={hasRunning && !isTerminalSwitch(account) && !needsSignIn(account)}
         masked={maskedIds.has(account.id)}
+        searchResult={!!listControls.searchQuery?.trim()}
         switching={switchingId === account.id}
         switchDisabled={switchingId !== null || closingApp}
         warmingUp={isWarmingAll || warmingUpIds.has(account.id)}
