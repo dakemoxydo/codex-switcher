@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { QuotaTrack } from "./QuotaTrack";
 import type { UsageInfo } from "../types";
 import { formatProviderUsageError, formatUsageError } from "../lib/usageError";
 
@@ -59,17 +59,7 @@ function RateLimitBar({
   windowMinutes?: number | null;
   resetsAt?: number | null;
 }) {
-  // Calculate remaining percentage
-  const remainingPercent = Math.max(0, 100 - usedPercent);
-  
-  // Color based on remaining (green = plenty left, red = almost none left)
-  const colorClass =
-    remainingPercent <= 10
-      ? "sw-critical"
-      : remainingPercent <= 30
-        ? "sw-low"
-        : "sw-normal";
-
+  const remainingPercent = Math.min(100, Math.max(0, 100 - usedPercent));
   const windowLabel = formatWindowDuration(windowMinutes);
   const resetLabel = formatResetTime(resetsAt);
   const exactResetLabel = formatExactResetTime(resetsAt);
@@ -87,11 +77,7 @@ function RateLimitBar({
         </span>
         <b>{remainingPercent.toFixed(0)}% left</b>
       </div>
-      <div
-        aria-hidden="true"
-        className={`sw-track ${colorClass}`}
-        style={{ "--remaining": `${Math.min(remainingPercent, 100)}%` } as CSSProperties}
-      />
+      <QuotaTrack remaining={remainingPercent} />
     </div>
   );
 }

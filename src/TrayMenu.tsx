@@ -10,6 +10,7 @@ import type {
   ProviderTab,
   UsageInfo,
 } from "./types";
+import { QuotaTrack } from "./components/QuotaTrack";
 import { BetaBadge } from "./components/BetaBadge";
 import { PROVIDER_LABELS, PROVIDER_TABS } from "./lib/providers";
 import { allowQuotaReads, antigravityUsage, readsQuotaAlone } from "./lib/antigravity";
@@ -54,25 +55,6 @@ function formatPlan(plan: string | null): string | null {
   const trimmed = plan?.trim();
   if (!trimmed) return null;
   return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
-}
-
-// Color classes for a rate-limit window based on remaining %, matching the main app.
-function remainingTone(remaining: number): { text: string; bar: string; dot: string } {
-  if (remaining <= 10) {
-    return { text: "text-red-500 dark:text-red-400", bar: "bg-red-500", dot: "bg-red-500" };
-  }
-  if (remaining <= 30) {
-    return {
-      text: "text-amber-500 dark:text-amber-400",
-      bar: "bg-amber-500",
-      dot: "bg-amber-500",
-    };
-  }
-  return {
-    text: "text-green-600 dark:text-green-400",
-    bar: "bg-emerald-500",
-    dot: "bg-emerald-500",
-  };
 }
 
 // "time until reset" label, e.g. "4h 55m" / "4d 18h" / "now".
@@ -127,9 +109,27 @@ function dayKey(offset: number): string {
   return `${year}-${month}-${day}`;
 }
 
-function sumDailyTokens(stats: AccountUsageStats, days: number): number {
-  const keys = new Set(Array.from({ length: days }, (_, index) => dayKey(index)));
-  return stats.daily.reduce((total, day) => (keys.has(day.date) ? total + day.tokens : total), 0);
+function TrayStats({ stats }: { stats: AccountUsageStats }) {
+  const tokens = new Map(stats.daily.map(day => [day.date, day.tokens]));
+  const days = Array.from({ length: 35 }, (_, i) => tokens.get(dayKey(i)) ?? 0);
+
+  function stat(label: string, period: number) {
+    // Five consecutive periods, ending with today's or this week's total.
+    const values = Array.from({ length: 5 }, (_, i) =>
+      days.slice((4 - i) * period, (5 - i) * period).reduce((sum, n) => sum + n, 0)
+    );
+    const peak = Math.max(1, ...values);
+    return (
+      <span className="stat">
+        <span className="spark" aria-hidden="true">
+          {values.map((n, i) => <i key={i} style={{ height: `${100 * n / peak}%` }} />)}
+        </span>
+        <span><b>{formatTokens(values[4])}</b><small>{label}</small></span>
+      </span>
+    );
+  }
+
+  return <span className="stats">{stat("Today", 1)}{stat("Last 7 days", 7)}</span>;
 }
 
 function retainUsageForAccounts<T extends { id: string }>(
@@ -144,6 +144,7 @@ function retainUsageForAccounts<T extends { id: string }>(
 }
 
 interface ShownWindow {
+  shortLabel?: string;
   label: string;
   used: number;
   resetAt: number | null;
@@ -155,12 +156,14 @@ function shownWindows(usage: UsageInfo | undefined): ShownWindow[] {
   const windows = [
     {
       label: "Session",
+      shortLabel: usage.primary_window_minutes === 300 ? "5h" : undefined,
       used: usage.primary_used_percent,
       resetAt: usage.primary_resets_at,
       isWeekly: false,
     },
     {
       label: "Weekly",
+      shortLabel: "Week",
       used: usage.secondary_used_percent,
       resetAt: usage.secondary_resets_at,
       isWeekly: true,
@@ -176,6 +179,11 @@ function shownWindows(usage: UsageInfo | undefined): ShownWindow[] {
       })),
   ];
   return windows.filter((window): window is ShownWindow => window.used != null);
+}
+
+function activeFirst<T>(list: T[], active: T | undefined | null) {
+  if (!active || active === list[0]) return list;
+  return [active, ...list.filter(item => item !== active)];
 }
 
 function TrayMenu() {
@@ -197,6 +205,7 @@ function TrayMenu() {
   const openingsRef = useRef(0);
   const tabPicksRef = useRef(0);
   const providerRequestRef = useRef(0);
+  const [codexMasks, setCodexMasks] = useState<Set<string> | null>(null);
   const [maskedIds, setMaskedIds] = useState(readProviderMaskedIds);
   const claudeAuto = useClaudeAutoWarmup(activeTab === "claude");
   const [antigravityQuota, setAntigravityQuota] = useState<AntigravityQuota | null>(null);
@@ -329,13 +338,22 @@ function TrayMenu() {
     }
   }, []);
 
+  const readCodexAccounts = useCallback(async () => {
+    const [list, masks] = await Promise.all([
+      invokeBackend<AccountInfo[]>("list_accounts"),
+      invokeBackend<string[]>("get_masked_account_ids").catch(() => null),
+    ]);
+    setCodexMasks(masks ? new Set(masks) : null);
+    setAccounts(list);
+    setUsageById(prev => retainUsageForAccounts(prev, list));
+    setError(null);
+    return list;
+  }, []);
+
   const loadCodex = useCallback(async () => {
     try {
       void loadDockDisplayMode();
-      const list = await invokeBackend<AccountInfo[]>("list_accounts");
-      setAccounts(list);
-      setUsageById((prev) => retainUsageForAccounts(prev, list));
-      setError(null);
+      const list = await readCodexAccounts();
       void loadUsage(list);
       void loadActiveStats(list);
     } catch (err) {
@@ -343,7 +361,7 @@ function TrayMenu() {
     } finally {
       if (activeTabRef.current === "codex") setLoading(false);
     }
-  }, [loadActiveStats, loadDockDisplayMode, loadUsage]);
+  }, [loadActiveStats, loadDockDisplayMode, loadUsage, readCodexAccounts]);
 
   /** Returns null when the tab changed or a newer list was asked for meanwhile. */
   const fetchProviderAccounts = useCallback(async (provider: ExternalProvider) => {
@@ -448,10 +466,7 @@ function TrayMenu() {
     setRefreshing(true);
     try {
       if (activeTab === "codex") {
-        const list = await invokeBackend<AccountInfo[]>("list_accounts");
-        setAccounts(list);
-        setUsageById((prev) => retainUsageForAccounts(prev, list));
-        setError(null);
+        const list = await readCodexAccounts();
         await Promise.all([loadUsage(list), loadActiveStats(list)]);
       } else if (activeTab === "antigravity") {
         await loadAntigravity(true);
@@ -464,7 +479,7 @@ function TrayMenu() {
     } finally {
       setRefreshing(false);
     }
-  }, [activeTab, fetchProviderAccounts, loadActiveStats, loadAntigravity, loadProviderUsage, loadUsage]);
+  }, [activeTab, fetchProviderAccounts, loadActiveStats, loadAntigravity, loadProviderUsage, loadUsage, readCodexAccounts]);
 
   const handleAutoWarmupToggle = useCallback(async () => {
     const next = !autoWarmupAllEnabled;
@@ -600,42 +615,6 @@ function TrayMenu() {
     [activeTab, loadProvider]
   );
 
-  const renderWindowBars = (windows: ShownWindow[]) => (
-    <span className="mt-1.5 block space-y-1.5">
-      {windows.map((w) => {
-        const remaining = Math.max(0, 100 - w.used);
-        const tone = remainingTone(remaining);
-        const reset = formatResetAt(w.resetAt);
-        const exactReset = formatExactResetTime(w.resetAt, w.isWeekly);
-        return (
-          <span key={w.label} className="block">
-            <span className="flex items-center gap-1">
-              <span className="text-[11px] font-medium text-gray-700 dark:text-gray-200">
-                {w.label}
-              </span>
-              <span className={`h-1.5 w-1.5 rounded-full ${tone.dot}`} />
-            </span>
-            <span className="mt-0.5 block h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-gray-800">
-              <span
-                className={`block h-full rounded-full ${tone.bar}`}
-                style={{ width: `${Math.min(remaining, 100)}%` }}
-              />
-            </span>
-            <span className="mt-0.5 flex justify-between text-[11px] text-gray-500 dark:text-gray-400">
-              <span className={tone.text}>{remaining.toFixed(0)}% left</span>
-              {reset && (
-                <span className="shrink-0 whitespace-nowrap">
-                  {reset === "now" ? "Resets now" : `Resets in ${reset}`}
-                  {exactReset && ` • ${exactReset}`}
-                </span>
-              )}
-            </span>
-          </span>
-        );
-      })}
-    </span>
-  );
-
   const renderRow = (
     account: Pick<AccountInfo, "id" | "name" | "email" | "plan_type" | "is_active">,
     usage: UsageInfo | undefined,
@@ -651,83 +630,65 @@ function TrayMenu() {
       stats?: AccountUsageStats;
     }
   ) => {
-    const masked = isMasked ? "blur-sm select-none" : "";
     const plan = formatPlan(account.plan_type);
     const windows = shownWindows(usage);
+    const name = isMasked ? "••••••" : account.name;
+    const subtitle = [
+      !isMasked && account.email !== name && account.email,
+      isCurrent && plan,
+    ].filter(Boolean).join(" · ");
 
     return (
       <button
         key={account.id}
         onClick={() => void handleSwitch(account)}
         disabled={switchingId !== null}
-        className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left transition-colors disabled:opacity-60 ${
-          isCurrent
-            ? "bg-gray-100 dark:bg-gray-800"
-            : "hover:bg-gray-100 dark:hover:bg-gray-800"
-        }`}
+        aria-pressed={isCurrent}
+        className={isCurrent ? "account current" : "account"}
       >
-        <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
-          {isCurrent && (
-            <svg
-              className="h-4 w-4 text-emerald-500"
-              viewBox="0 0 20 20"
-              fill="currentColor"
-            >
-              <path
-                fillRule="evenodd"
-                d="M16.7 5.3a1 1 0 010 1.4l-7.5 7.5a1 1 0 01-1.4 0L3.3 9.7a1 1 0 011.4-1.4l3.3 3.3 6.8-6.8a1 1 0 011.4 0z"
-                clipRule="evenodd"
-              />
-            </svg>
-          )}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1.5">
-            <span className="min-w-0 flex-1 truncate text-sm font-medium">
-              <span className={masked}>{account.name}</span>
-            </span>
-            {plan && (
-              <span className="shrink-0 rounded bg-gray-200 px-1.5 py-0.5 text-[10px] font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-200">
-                {plan}
-              </span>
-            )}
+        <span className="summary">
+          <span className="avatar" aria-hidden="true">{Array.from(name).slice(0, 2).join("").toUpperCase()}</span>
+          <span className="who">
+            <b title={name}>{name}</b>
+            {subtitle && <small title={subtitle}>{subtitle}</small>}
           </span>
-          {windows.length > 0 ? (
-            renderWindowBars(windows)
-          ) : usage?.error ? (
-            <span className="block truncate text-xs text-red-500 dark:text-red-400">
-              Usage unavailable
-            </span>
-          ) : account.email ? (
-            <span className="block truncate text-xs text-gray-500 dark:text-gray-400">
-              <span className={masked}>{account.email}</span>
-            </span>
-          ) : null}
-          {details && (
-            <span className="mt-1 block text-[11px] text-gray-500 dark:text-gray-400">
-              {details}
-            </span>
-          )}
-          {isCurrent && stats?.available && (
-            <span className="mt-2 grid grid-cols-2 gap-1.5">
-              <span className="rounded-md bg-white px-2 py-1 text-[11px] text-gray-600 shadow-sm dark:bg-gray-950 dark:text-gray-300">
-                <span className="block font-medium text-gray-900 dark:text-gray-100">
-                  {formatTokens(sumDailyTokens(stats, 1))}
-                </span>
-                <span>today</span>
-              </span>
-              <span className="rounded-md bg-white px-2 py-1 text-[11px] text-gray-600 shadow-sm dark:bg-gray-950 dark:text-gray-300">
-                <span className="block font-medium text-gray-900 dark:text-gray-100">
-                  {formatTokens(sumDailyTokens(stats, 7))}
-                </span>
-                <span>last 7 days</span>
-              </span>
-            </span>
-          )}
+          <span className="badge">
+            {switchingId === account.id ? "…" : isCurrent ? <><i />Active</> : plan}
+          </span>
         </span>
-        {switchingId === account.id && (
-          <span className="shrink-0 text-xs text-gray-400">...</span>
-        )}
+        {windows.length > 0 ? (
+          <span className={isCurrent ? "block" : "mini"}>
+            {windows.map((w, index) => {
+              const remaining = Math.min(100, Math.max(0, 100 - w.used));
+              const reset = formatResetAt(w.resetAt);
+              const countdown = reset === "now" ? "Resets now" : reset ? `Resets in ${reset}` : "";
+              const title = [w.label, `${remaining.toFixed(0)}% left`, countdown, formatExactResetTime(w.resetAt, w.isWeekly)]
+                .filter(Boolean).join(" · ");
+              return (
+                <span key={index} className={isCurrent ? "block" : undefined} title={title}>
+                  {isCurrent ? (
+                    <>
+                      <span className="meter">
+                        {w.label}<small>{countdown}</small><b>{remaining.toFixed(0)}%</b>
+                      </span>
+                      <QuotaTrack remaining={remaining} />
+                    </>
+                  ) : (
+                    <>
+                      <span className="label">{w.shortLabel ?? w.label}</span>
+                      <QuotaTrack remaining={remaining} />
+                      <b>{remaining.toFixed(0)}%</b>
+                    </>
+                  )}
+                </span>
+              );
+            })}
+          </span>
+        ) : usage?.error ? (
+          <small className="detail">Usage unavailable</small>
+        ) : null}
+        {details && <small className="detail">{details}</small>}
+        {isCurrent && stats?.available && <TrayStats stats={stats} />}
       </button>
     );
   };
@@ -762,75 +723,54 @@ function TrayMenu() {
         };
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden rounded-xl border border-gray-200 bg-white text-gray-900 shadow-2xl dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100">
-      <div
-        className={`flex items-center border-b border-gray-100 px-3 py-2 dark:border-gray-800 ${
-          activeTab === "codex" ? "gap-2" : "gap-1.5"
-        }`}
-      >
-        <div className="flex h-6 w-6 items-center justify-center rounded-md bg-black text-xs font-bold text-white">
-          C
-        </div>
-        <span className="whitespace-nowrap text-sm font-semibold">
-          {/* The whole title does not fit next to the badge and the buttons */}
-          {PROVIDER_LABELS[activeTab]}
-          {activeTab !== "antigravity" && " Switcher"}
+    <div className="tray">
+      <header>
+        <span className="logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M5 7h15m-4-4 4 4-4 4M19 17H4m4-4-4 4 4 4" /></svg>
         </span>
+        <h1>Switcher</h1>
         {activeTab !== "codex" && <BetaBadge />}
         {auto && (
           <button
+            className="auto"
+            role="switch"
+            aria-checked={auto.isOn}
             onClick={auto.onToggle}
             disabled={auto.isDisabled}
-            title={
-              `${auto.isOn ? "Disable" : "Enable"} auto warm-up${activeTab === "antigravity" ? "" : " for all accounts"}`
-            }
-            className={`ml-auto whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
-              auto.isOn
-                ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/20 dark:text-emerald-300 dark:hover:bg-emerald-900/30"
-                : "bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
-            }`}
+            title={`${auto.isOn ? "Disable" : "Enable"} auto warm-up${activeTab === "antigravity" ? "" : " for all accounts"}`}
           >
-            Auto: {auto.isOn ? "on" : "off"}
+            Auto<i />
           </button>
         )}
         <button
+          className={refreshing ? "refresh busy" : "refresh"}
           onClick={() => void handleRefresh()}
           disabled={refreshing}
           title="Refresh usage"
-          className={`${auto ? "" : "ml-auto"} flex h-6 w-6 items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100`}
+          aria-label="Refresh usage"
         >
-          <span className={`text-base leading-none ${refreshing ? "inline-block animate-spin" : ""}`}>
-            ↻
-          </span>
+          <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7" /></svg>
         </button>
-      </div>
+      </header>
 
-      {/* Provider tabs */}
-      <div className="flex items-center gap-1 border-b border-gray-100 px-2 py-1.5 dark:border-gray-800">
-        {PROVIDER_TABS.map((tab) => {
-          const selected = activeTab === tab;
-          return (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => {
-                openTab(tab);
-                selectTrayTab(tab, true);
-              }}
-              className={`flex-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
-                selected
-                  ? "bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-900"
-                  : "text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100"
-              }`}
-            >
-              {PROVIDER_LABELS[tab]}
-            </button>
-          );
-        })}
-      </div>
+      <nav aria-label="Provider">
+        <i style={{ transform: `translateX(${PROVIDER_TABS.indexOf(activeTab) * 100}%)` }} />
+        {PROVIDER_TABS.map((tab) => (
+          <button
+            key={tab}
+            aria-pressed={activeTab === tab}
+            onClick={() => {
+              openTab(tab);
+              selectTrayTab(tab, true);
+            }}
+          >
+            {PROVIDER_LABELS[tab]}
+          </button>
+        ))}
+      </nav>
 
-      <div className="flex-1 overflow-y-auto p-1.5">
-        {loading ? (
+      <main key={activeTab} tabIndex={0} aria-label="Accounts">
+      {loading ? (
           <div className="px-2 py-6 text-center text-xs text-gray-500 dark:text-gray-400">
             Loading...
           </div>
@@ -840,9 +780,10 @@ function TrayMenu() {
               No accounts configured
             </div>
           ) : (
-            accounts.map((account) =>
+            activeFirst(accounts, accounts.find(account => account.is_active)).map((account) =>
               renderRow(account, usageById[account.id], {
                 isCurrent: account.is_active,
+                isMasked: codexMasks?.has(account.id) ?? true,
                 stats: statsById[account.id],
               })
             )
@@ -870,7 +811,7 @@ function TrayMenu() {
             No accounts configured
           </div>
         ) : (
-          providerAccounts.map((account) => {
+          activeFirst(providerAccounts, activeProviderAccount).map((account) => {
             const sides = describeSides(account);
             return renderRow(account, providerUsageById[account.id], {
               isCurrent: account === activeProviderAccount,
@@ -881,13 +822,9 @@ function TrayMenu() {
             });
           })
         )}
-      </div>
+      </main>
 
-      {error && (
-        <div className="border-t border-gray-100 px-3 py-2 text-xs text-red-600 dark:border-gray-800 dark:text-red-400">
-          {error}
-        </div>
-      )}
+      {error && <div role="alert" className="tray-error">{error}</div>}
 
       {dockDisplayMode && (
         <div className="flex items-center gap-1 border-t border-gray-100 px-1.5 py-1.5 dark:border-gray-800">
@@ -917,20 +854,13 @@ function TrayMenu() {
         </div>
       )}
 
-      <div className="flex items-center gap-1 border-t border-gray-100 p-1.5 dark:border-gray-800">
-        <button
-          onClick={() => void invokeBackend("open_main_window")}
-          className="flex-1 rounded-lg px-2 py-1.5 text-left text-sm transition-colors hover:bg-gray-100 dark:hover:bg-gray-800"
-        >
+      <footer>
+        <button className="open" onClick={() => void invokeBackend("open_main_window")}>
           Open Codex Switcher
+          <svg viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12" /></svg>
         </button>
-        <button
-          onClick={() => void invokeBackend("quit_app")}
-          className="rounded-lg px-2 py-1.5 text-sm text-gray-500 transition-colors hover:bg-gray-100 hover:text-red-600 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-red-400"
-        >
-          Quit
-        </button>
-      </div>
+        <button className="quit" onClick={() => void invokeBackend("quit_app")}>Quit</button>
+      </footer>
     </div>
   );
 }

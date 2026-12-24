@@ -204,12 +204,7 @@ main.sw-shell { position:relative; padding-bottom:12px; }
 .dash-inside .sw-meter:has([data-provider]) small { display:block; }
 .dash-inside .sw-meter b { grid-column:3; text-align:right; font-weight:500; }
 .dash-inside .sw-track { grid-area:1 / 2; background:var(--rail); }
-.dash-inside .sw-track:before {
-  height:9px;
-  background:linear-gradient(#339eff,#0664f8);
-}
-.dash-inside .sw-track.sw-low:before { background:var(--warn); }
-.dash-inside .sw-track.sw-critical:before { background:#ef4444; }
+.dash-inside .sw-track:before { height:9px; }
 .dash-footer { gap:7px; margin-top:11px; }
 .dash-footer small { margin-right:auto; font-size:12px; }
 .dash-footer button,.dash-empty button { display:flex; align-items:center; gap:3px; height:30px; border:1px solid var(--edge); border-radius:18px; padding:0 12px; font-weight:550; background:var(--face); font-size:12px; }

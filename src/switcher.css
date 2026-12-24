@@ -179,19 +179,7 @@
 .sw-meter > div:first-child { margin-bottom: 7px; color: var(--ink); font-size: 13px; gap: 6px; }
 .sw-meter b { font-weight: 600; white-space: nowrap; }
 .sw-meter small { font-size: 12px; color: var(--muted); margin-left: 4px; }
-.sw-track { background: var(--soft); border-radius: 8px; }
-.sw-track::before {
-  content: "";
-  display: block;
-  width: var(--remaining);
-  height: 6px;
-  background: currentColor;
-  border-radius: inherit;
-}
-.sw-meter .sw-normal { color: var(--good); }
-.sw-meter:nth-child(2) .sw-normal { color: var(--blue); }
-.sw-meter .sw-low { color: var(--warn); }
-.sw-meter .sw-critical { color: #ef4444; }
+.sw-track { background: var(--soft); }
 .sw-actions { border-top: 1px solid var(--edge); padding-top: 12px; gap: 4px; flex-wrap: wrap; }
 .sw-actions button { padding: 0 7px; height: 30px; min-width: 29px; font-size: 12px; }
 .sw-actions svg { width: 15px; height: 15px; }
@@ -268,7 +256,6 @@
   .sw-filters select { max-width: 140px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .sw-track::before { transition: width .3s; }
   .sw-card,.sw-top button,.sw-filters button,.sw-tabs button { transition: background-color .15s, border-color .15s, color .15s; }
   .sw-settings,.sw-diagnostics[open] { animation: sw-enter .18s ease-out; }
   @keyframes sw-enter { from { opacity: 0; transform: scale(.98); } }
