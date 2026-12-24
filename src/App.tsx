@@ -13,7 +13,7 @@ import { SettingsWithDiagnostics } from "./components/RoutingDiagnostics";
 import { keepProcessInfo } from "./lib/processInfo";
 import { readsQuotaAlone } from "./lib/antigravity";
 import { selectTrayTab } from "./lib/trayTitle";
-import { ProviderMark, ProviderTabs } from "./components/ProviderTabs";
+import { ProviderCycle } from "./components/ProviderCycle";
 import { CLAUDE_REOPEN_STORAGE_KEY, desktopReopenArgs, finishForceClose } from "./lib/desktopReopen";
 import { ANTIGRAVITY_CLOSE_PREFERENCE_STORAGE_KEY, CLAUDE_CLOSE_PREFERENCE_STORAGE_KEY } from "./lib/codexClosePreference";
 import { useForceCloseCodexProcesses } from "./hooks/useForceCloseCodexProcesses";
@@ -1752,7 +1752,7 @@ function App() {
         <div className="sw-shell">
           <div className="sw-top">
             <div className="flex items-center gap-3 min-w-0 flex-1">
-              <ProviderMark active={activeProvider} />
+              <span className="switcher-mark"><SwitcherIcon name="switcher" /></span>
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100 tracking-tight">
@@ -1763,7 +1763,7 @@ function App() {
               </div>
             </div>
 
-            {isTauriRuntime() && <ProviderTabs active={activeProvider} onSelect={pickTab} />}
+            {isTauriRuntime() && <ProviderCycle active={activeProvider} onSelect={pickTab} />}
             <div className="sw-tools">
               <button
                 onClick={shownApp.onToggleMaskAll}

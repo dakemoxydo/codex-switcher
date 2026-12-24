@@ -12,7 +12,8 @@ import type {
 } from "./types";
 import { QuotaTrack } from "./components/QuotaTrack";
 import { BetaBadge } from "./components/BetaBadge";
-import { ProviderMark, ProviderTabs } from "./components/ProviderTabs";
+import { SwitcherIcon } from "./components/SwitcherIcon";
+import { ProviderCycle } from "./components/ProviderCycle";
 import { allowQuotaReads, antigravityUsage, readsQuotaAlone } from "./lib/antigravity";
 import { useClaudeAutoWarmup } from "./hooks/useClaudeAutoWarmup";
 import { PROVIDER_ACCOUNTS_CHANGED_EVENT } from "./hooks/useProviderAccounts";
@@ -725,7 +726,7 @@ function TrayMenu() {
   return (
     <div className="tray" data-provider-theme={activeTab}>
       <header>
-        <ProviderMark active={activeTab} />
+        <span className="switcher-mark"><SwitcherIcon name="switcher" /></span>
         <h1>Switcher</h1>
         {activeTab !== "codex" && <BetaBadge />}
         {auto && (
@@ -751,7 +752,7 @@ function TrayMenu() {
         </button>
       </header>
 
-      <ProviderTabs
+      <ProviderCycle
         active={activeTab}
         onSelect={tab => {
           openTab(tab);
