@@ -4,6 +4,7 @@ const paths = {
   plus: "M12 5v14M5 12h14",
   settings: "M10 2h4l1 3 3 1 2-.3 2 3.4-2 2v2l2 2-2 3.4-3-.4-2 1-1 3h-4l-1-3-2-1-3 .4-2-3.4 2-2v-2l-2-2L4 5.7l3 .3 2-1zM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
   chevron: "M9 5l7 7-7 7",
+  dashboard: "M3 4h7v16H3zM14 4h7v6h-7zM14 14h7v6h-7z",
   view: "M4 8h9m4 0h3M4 16h3m4 0h9M17 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 16a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
   grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7h-7zM14 14h7v7h-7z",
   list: "M3 6h2m4 0h12M3 12h2m4 0h12M3 18h2m4 0h12",

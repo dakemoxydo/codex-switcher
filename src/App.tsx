@@ -1674,7 +1674,10 @@ function App() {
         onRefresh: () => void handleRefresh(),
         isRefreshing,
       };
+  const [listToolbar, setListToolbar] = useState<HTMLDivElement | null>(null);
   const listControls = {
+    listToolbar,
+    maskedIds: activeExternalProvider ? providerMaskedIds : maskedAccounts,
     layout,
     refresh: { busy: shownApp.isRefreshing, run: shownApp.onRefresh },
     auto: activeExternalProvider ? {
@@ -1765,13 +1768,6 @@ function App() {
 
             {isTauriRuntime() && <ProviderCycle active={activeProvider} onSelect={pickTab} />}
             <div className="sw-tools">
-              <button
-                onClick={shownApp.onToggleMaskAll}
-                className="flex h-10 w-10 items-center justify-center rounded-lg bg-gray-100 text-gray-700 transition-colors hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700 shrink-0"
-                title={shownApp.allMasked ? "Show all account names and emails" : "Hide all account names and emails"}
-              >
-                <MaskIcon masked={shownApp.allMasked} />
-              </button>
               {isAccountSearchEnabled && (
                 <button
                   onClick={() => changeListState({ searchQuery: searchQuery === null ? "" : null })}
@@ -1788,6 +1784,14 @@ function App() {
                   </svg>
                 </button>
               )}
+
+              <button
+                onClick={shownApp.onToggleMaskAll}
+                className="flex h-10 w-10 items-center justify-center rounded-lg bg-gray-100 text-gray-700 transition-colors hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700 shrink-0"
+                title={shownApp.allMasked ? "Show all account names and emails" : "Hide all account names and emails"}
+              >
+                <MaskIcon masked={shownApp.allMasked} />
+              </button>
 
               <button title="Settings" onClick={() => setIsSettingsOpen(true)}><SwitcherIcon name="settings" /></button>
               <div className="relative" ref={navMenuRef}>
@@ -1817,11 +1821,11 @@ function App() {
                       <span
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs border ${shownApp.count > 0
                             ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-700"
-                            : "bg-green-50 text-green-700 border-green-200 dark:bg-green-900/30 dark:text-green-300 dark:border-green-700"
+                            : "text-gray-500 border-gray-300 dark:text-gray-400 dark:border-gray-700"
                           }`}
                       >
                         <span
-                          className={`inline-block w-1.5 h-1.5 rounded-full ${shownApp.count > 0 ? "bg-amber-500" : "bg-green-500"
+                          className={`inline-block w-1.5 h-1.5 rounded-full ${shownApp.count > 0 ? "bg-amber-500" : "bg-gray-400"
                             }`}
                         ></span>
                         <span
@@ -1928,15 +1932,7 @@ function App() {
                 />
               )}
             </div>
-                    <button
-                      onClick={() => {
-                        setIsNavMenuOpen(false);
-                        setIsSettingsOpen(true);
-                      }}
-                      className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-gray-100 dark:text-white dark:hover:bg-neutral-900"
-                    >
-                      Settings
-                    </button>
+
                     <button
                       onClick={() => {
                         setIsNavMenuOpen(false);
@@ -1944,7 +1940,7 @@ function App() {
                       }}
                       className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-gray-100 dark:text-white dark:hover:bg-neutral-900"
                     >
-                      <span>Appearance</span>
+                      <span>Switch theme</span>
                       <span className="text-[11px] text-gray-400 dark:text-gray-500">
                         {themeMode === "dark" ? "☾ Dark" : "☀ Light"}
                       </span>
@@ -1961,8 +1957,9 @@ function App() {
       {!isAntigravity && (
         <div className="sw-shell dash-title">
           <h2>Accounts <span>{listedCount}</span></h2>
-          {isTauriRuntime() && (
-            <button className="dash-diagnostics" disabled={activeProvider !== "codex"}
+          <div className="list-toolbar" ref={setListToolbar} />
+          {isTauriRuntime() && activeProvider === "codex" && (
+            <button className="dash-diagnostics" aria-label="Diagnostics" title="Diagnostics"
               onClick={() => setDiagnosticsOpen(true)}>
               <SwitcherIcon name="pulse" /> Diagnostics
             </button>
@@ -2134,7 +2131,6 @@ function App() {
           loading={loading}
           error={error}
           emptyHint="Add your first Codex account to get started"
-          onAdd={() => setIsAddModalOpen(true)}
           hasExpiry
           {...listControls}
           renderCard={(account, dashboard) => (

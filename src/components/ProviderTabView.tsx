@@ -428,11 +428,6 @@ export function ProviderTabView({
         error={error}
         label={meta.label}
         emptyHint={meta.emptyHint}
-        onAdd={() => {
-          setAddMode("current");
-          setAddError(null);
-          setIsAddOpen(true);
-        }}
         {...listControls}
         renderCard={renderCard}
       />

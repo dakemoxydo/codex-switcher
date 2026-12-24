@@ -1,5 +1,5 @@
 import type { AccountLayout } from "./AccountList";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { KEEP_MINIMIZED_STORAGE_KEY, readKeepMinimized, type DesktopReopenPreference } from "../lib/desktopReopen";
 import type { CodexClosePreference } from "../lib/codexClosePreference";
 import type { useCodexClosePreference } from "../hooks/useCodexClosePreference";
@@ -111,6 +111,12 @@ export function SettingsModal({
   onClose,
 }: SettingsModalProps) {
   const [displaySettings, setDisplaySettings] = useState<DisplaySettings | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
   const [saving, setSaving] = useState(false);
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -213,10 +219,14 @@ export function SettingsModal({
     void changeDisplaySetting("set_tray_title", { title: { ...trayTitle, ...change } });
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-      <div role="dialog" aria-modal="true" aria-labelledby="settings-title" className="sw-settings bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-2xl w-full max-w-lg mx-4 shadow-xl">
-        <div className="p-5 border-b border-gray-100 dark:border-gray-800">
+    <dialog ref={dialog} aria-labelledby="settings-title" className="sw-settings"
+      onCancel={event => {
+        event.preventDefault();
+        if (!saving) onClose();
+      }}>
+        <div className="sw-dialog-title">
           <h2 id="settings-title" className="text-lg font-semibold text-gray-900 dark:text-gray-100">Settings</h2>
+          <button aria-label="Close settings" disabled={saving} onClick={onClose}>✕</button>
         </div>
         <div className="p-5 space-y-3 max-h-[65vh] overflow-y-auto">
           <SectionHeading>Appearance</SectionHeading>
@@ -421,14 +431,13 @@ export function SettingsModal({
           )}
           {canCloseApps && (
             <p className="text-xs text-gray-500 dark:text-gray-400">
-              {`For ${PROVIDER_TABS.filter((other) => other !== tab).map((other) => PROVIDER_LABELS[other]).join(" and ")}, select that tab and open Settings there.`}
+              {`For ${PROVIDER_TABS.filter((other) => other !== tab).map((other) => PROVIDER_LABELS[other]).join(" and ")}, select that provider and open Settings there.`}
             </p>
           )}
         </div>
         <div className="flex justify-end p-5 border-t border-gray-100 dark:border-gray-800">
           <button onClick={onClose} disabled={saving} className="px-4 py-2 text-sm font-medium rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 disabled:opacity-50">Done</button>
         </div>
-      </div>
-    </div>
+    </dialog>
   );
 }

@@ -1,3 +1,5 @@
+import { formatResetTime, formatExactResetTime, formatWindowDuration } from "../lib/usageFormat";
+export { formatResetTime } from "../lib/usageFormat";
 import { QuotaTrack } from "./QuotaTrack";
 import type { UsageInfo } from "../types";
 import { formatProviderUsageError, formatUsageError } from "../lib/usageError";
@@ -7,43 +9,6 @@ interface UsageBarProps {
   loading?: boolean;
   /** The account is of another provider than Codex. */
   isProvider?: boolean;
-}
-
-export function formatResetTime(resetAt: number | null | undefined): string {
-  if (!resetAt) return "";
-  const now = Math.floor(Date.now() / 1000);
-  const diff = resetAt - now;
-  if (diff <= 0) return "now";
-  if (diff < 60) return `${diff}s`;
-  if (diff < 3600) return `${Math.floor(diff / 60)}m`;
-  if (diff < 86_400) {
-    return `${Math.floor(diff / 3600)}h ${Math.floor((diff % 3600) / 60)}m`;
-  }
-  return `${Math.floor(diff / 86_400)}d ${Math.floor((diff % 86_400) / 3600)}h`;
-}
-
-let monthFormatter: Intl.DateTimeFormat | undefined;
-
-function formatExactResetTime(resetAt: number | null | undefined): string {
-  if (!resetAt) return "";
-
-  const date = new Date(resetAt * 1000);
-  monthFormatter ??= new Intl.DateTimeFormat(undefined, { month: "long" });
-  const month = monthFormatter.format(date);
-  const day = date.getDate();
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  const period = date.getHours() >= 12 ? "PM" : "AM";
-  const hour12 = date.getHours() % 12 || 12;
-
-  return `${month} ${day}, ${hour12}:${minutes} ${period}`;
-}
-
-function formatWindowDuration(minutes: number | null | undefined): string {
-  if (!minutes) return "";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  return `${Math.floor(hours / 24)}d`;
 }
 
 function RateLimitBar({
@@ -69,12 +34,12 @@ function RateLimitBar({
       <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400">
         <span data-provider={explicitLabel || undefined} title={exactResetLabel}>
           {explicitLabel ?? (windowMinutes === 10080 ? "Weekly" : windowLabel ? `${windowLabel} limit` : label)}
-          {resetLabel && (
+        </span>
+        {resetLabel && (
             <small title={exactResetLabel} aria-description={exactResetLabel}>
               {resetLabel === "now" ? " Resets now" : ` Resets in ${resetLabel}`}
             </small>
           )}
-        </span>
         <b>{remainingPercent.toFixed(0)}% left</b>
       </div>
       <QuotaTrack remaining={remainingPercent} />
@@ -149,7 +114,7 @@ export function UsageBar({
         <>
           {hasPrimary && (
             <RateLimitBar
-              label="5h Limit"
+              label="5h limit"
               usedPercent={usage.primary_used_percent!}
               windowMinutes={usage.primary_window_minutes}
               resetsAt={usage.primary_resets_at}
@@ -157,7 +122,7 @@ export function UsageBar({
           )}
           {hasSecondary && (
             <RateLimitBar
-              label="Weekly Limit"
+              label="Weekly"
               usedPercent={usage.secondary_used_percent!}
               windowMinutes={usage.secondary_window_minutes}
               resetsAt={usage.secondary_resets_at}

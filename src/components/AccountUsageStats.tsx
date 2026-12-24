@@ -1,3 +1,4 @@
+import { dayKey, formatTokens } from "../lib/usageFormat";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -47,21 +48,12 @@ function emptyStats(accountId: string, error: string): AccountUsageStatsInfo {
   };
 }
 
-function formatTokens(tokens: number | null | undefined): string {
-  if (tokens === null || tokens === undefined || !Number.isFinite(tokens)) return "--";
-  const abs = Math.abs(tokens);
-  if (abs >= 1_000_000_000) return `${(tokens / 1_000_000_000).toFixed(1)}B`;
-  if (abs >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
-  if (abs >= 1_000) return `${(tokens / 1_000).toFixed(1)}K`;
-  return `${tokens}`;
-}
-
 let numberFormatter: Intl.NumberFormat | undefined;
 let dayFormatter: Intl.DateTimeFormat | undefined;
 
 function formatNumber(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "--";
-  numberFormatter ??= new Intl.NumberFormat();
+  numberFormatter ??= new Intl.NumberFormat("en-US");
   return numberFormatter.format(value);
 }
 
@@ -86,7 +78,7 @@ function formatDateLabel(date: string): string {
 }
 
 function shortDate(date: Date): string {
-  dayFormatter ??= new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+  dayFormatter ??= new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
   return dayFormatter.format(date);
 }
 
@@ -101,18 +93,10 @@ function formatGeneratedAt(value: string | null): string {
   return shortDate(date);
 }
 
-function dayKey(offset: number): string {
-  const date = new Date();
-  date.setDate(date.getDate() - offset);
-  const year = date.getFullYear();
-  const month = `${date.getMonth() + 1}`.padStart(2, "0");
-  const day = `${date.getDate()}`.padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function sumDays(daily: AccountDailyUsage[], days: number): number {
+function sumDays(daily: AccountDailyUsage[], days: number): number | null {
   const keys = new Set(Array.from({ length: days }, (_, index) => dayKey(index)));
-  return daily.reduce((total, day) => (keys.has(day.date) ? total + day.tokens : total), 0);
+  const total = daily.reduce((sum, day) => keys.delete(day.date) ? sum + day.tokens : sum, 0);
+  return keys.size ? null : total;
 }
 
 type ActivityRange = 30 | 90 | 180 | "all";
@@ -142,7 +126,7 @@ function activityRangeLabel(range: ActivityRange): string {
   }
 }
 
-function recentDailyBars(daily: AccountDailyUsage[], range: ActivityRange): AccountDailyUsage[] {
+function recentDailyBars(daily: AccountDailyUsage[], range: ActivityRange) {
   if (range === "all") {
     return [...daily].sort((a, b) => a.date.localeCompare(b.date));
   }
@@ -150,7 +134,7 @@ function recentDailyBars(daily: AccountDailyUsage[], range: ActivityRange): Acco
   const byDate = new Map(daily.map((day) => [day.date, day.tokens]));
   return Array.from({ length: range }, (_, index) => {
     const date = dayKey(range - index - 1);
-    return { date, tokens: byDate.get(date) ?? 0 };
+    return { date, tokens: byDate.get(date) ?? 0, missing: !byDate.has(date) };
   });
 }
 
@@ -179,7 +163,7 @@ function TokenActivity({ daily }: { daily: AccountDailyUsage[] }) {
   const rangeDays = activityRangeDays(range, daily);
   const maxTokens = Math.max(1, ...bars.map((day) => day.tokens));
 
-  if (bars.length === 0 || !bars.some((day) => day.tokens > 0)) {
+  if (bars.length === 0 || !daily.length) {
     return (
       <div className="flex h-14 items-center justify-center rounded-lg border border-dashed border-gray-200 text-[11px] text-gray-400 dark:border-gray-800 dark:text-gray-500">
         Daily activity unavailable
@@ -216,6 +200,7 @@ function TokenActivity({ daily }: { daily: AccountDailyUsage[] }) {
       >
         {bars.map((day) => {
           const height = day.tokens > 0 ? Math.max(8, Math.round((day.tokens / maxTokens) * 52)) : 3;
+          const missing = "missing" in day && day.missing;
           const isEmpty = day.tokens === 0;
           const maxWidth = rangeDays > 90 ? "max-w-1.5" : rangeDays > 45 ? "max-w-2" : "max-w-3";
           const isHovered = hoveredDate === day.date;
@@ -227,7 +212,7 @@ function TokenActivity({ daily }: { daily: AccountDailyUsage[] }) {
             >
               {isHovered && (
                 <div className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 min-w-max -translate-x-1/2 rounded-md bg-gray-950 px-2 py-1 text-[11px] text-white shadow-lg dark:bg-gray-100 dark:text-gray-950">
-                  {formatDateLabel(day.date)} · {formatTokens(day.tokens)}
+                  {formatDateLabel(day.date)} · {missing ? "No data" : formatTokens(day.tokens)}
                 </div>
               )}
               <div
@@ -236,7 +221,7 @@ function TokenActivity({ daily }: { daily: AccountDailyUsage[] }) {
                     ? "bg-gray-200 dark:bg-gray-800"
                     : "bg-blue-500 hover:bg-blue-400"
                 }`}
-                style={{ height }}
+                style={{ height, visibility: missing ? "hidden" : undefined }}
               />
             </div>
           );
@@ -359,43 +344,49 @@ function UsageChart({ stats, enabled, onManage }: {
   onManage: () => void;
 }) {
   const [days, setDays] = useState(7);
-  const [index, setIndex] = useState(7);
+  const [pinned, setPinned] = useState<number | null>(null);
+  const [preview, setPreview] = useState<number | null>(null);
   const history = useMemo(() => {
     if (!stats?.available || !stats.daily.length) return null;
-    const daily = stats.daily;
-    const amounts = new Map(daily.map(d => [d.date, d.tokens]));
-    const total = sumDays(daily, days);
-    const previous = sumDays(daily, days * 2) - total;
-    const complete = Array.from({length: days * 2}, (_, i) => amounts.has(dayKey(i))).every(Boolean);
-    const change = complete && previous > 0 ? Math.round((total / previous - 1) * 100) : null;
-    // Eight daily samples including a boundary day, or eight consecutive buckets.
-    const bars = Array.from({ length: 8 }, (_, i) => {
-      const start = days === 7 ? i : Math.floor(i * days / 8);
-      const end = days === 7 ? i + 1 : Math.floor((i + 1) * days / 8);
-      const offset = (days === 7 ? 8 : days) - end;
-      const key = dayKey(offset);
-      const date = new Date(key + "T12:00:00");
-      let tokens = 0, prior = 0;
-      for (let j = 0; j < end - start; j++) {
-        tokens += amounts.get(dayKey(offset + j)) ?? 0;
-        prior += amounts.get(dayKey(offset + j + days)) ?? 0;
+    const amounts = new Map(stats.daily.map(day => [day.date, day.tokens]));
+    const dates = Array.from({ length: days * 2 }, (_, i) => dayKey(days * 2 - i - 1));
+    const values = dates.map(date => amounts.get(date));
+    function sum(start: number, count: number) {
+      let total = 0;
+      for (let i = start; i < start + count; i++) {
+        const value = values[i];
+        if (value == null) return null;
+        total += value;
       }
-      const label = shortDate(date);
-      const span = days === 7 ? label : formatDateLabel(dayKey(offset + end - start - 1)) + " – " + label;
-      const weekday = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][date.getDay()];
-      return { label, span, weekday, tokens, prior };
+      return total;
+    }
+    const step = days === 7 ? 1 : 5;
+    const bars = Array.from({ length: days / step }, (_, i) => {
+      const start = days + i * step;
+      const label = formatDateLabel(dates[start]);
+      const span = step === 1 ? label : label + " – " + formatDateLabel(dates[start + step - 1]);
+      return { label, span, tokens: sum(start, step), prior: sum(start - days, step) };
     });
-    const max = Math.max(4, ...bars.flatMap(b => [b.tokens, b.prior]));
+    const total = sum(days, days);
+    const previous = sum(0, days);
+    const change = total !== null && previous ? Math.round((total / previous - 1) * 100) : null;
+    const max = Math.max(4, ...bars.flatMap(b => [b.tokens ?? 0, b.prior ?? 0]));
     return { bars, max, total, change };
   }, [stats, days]);
-  const { bars, max, total, change } = history ?? { bars: [], max: 1, total: 0, change: null };
+  const { bars, max, total, change } = history ?? { bars: [], max: 1, total: null, change: null };
+  const index = preview ?? pinned ?? bars.length - 1;
   const selected = bars[index];
-  const height = selected ? selected.tokens / max * 100 : 0;
+  const height = (selected?.tokens ?? 0) / max * 100;
+  const describe = (value: number | null) => value === null ? "no data" : formatNumber(value) + " tokens";
 
   return <>
     <div className="dash-split">
       <h2>Usage</h2>
-      <select aria-label="Usage period" value={days} onChange={e => setDays(Number(e.target.value))}>
+      <select aria-label="Usage period" value={days} onChange={e => {
+        setDays(Number(e.target.value));
+        setPinned(null);
+        setPreview(null);
+      }}>
         <option value="7">7 days</option>
         <option value="30">30 days</option>
       </select>
@@ -407,31 +398,48 @@ function UsageChart({ stats, enabled, onManage }: {
       </div>
     ) : <>
       <div className="dash-summary">
-        {change === null || !change ? `${formatTokens(total)} tokens used`
+        {total === null ? "Incomplete history" : !change ? `${formatTokens(total)} tokens used`
           : `You used ${Math.abs(change)}% ${change < 0 ? "fewer" : "more"} tokens`}
-        <small>{change === null ? `in the last ${days} days` : change === 0 ? "about the same as last period" :
-          days === 7 ? "than last week." : "than the previous 30 days."}</small>
+        <small>{total === null ? "Missing days marked with a dash" : change === null ? `in the last ${days} days` : change === 0 ? "about the same as last period" :
+          days === 7 ? "than last week" : "than the previous 30 days"}</small>
       </div>
-      <div className="dash-graph" aria-label="Token usage compared with previous period">
+      <div className="dash-legend"><span>{days === 7 ? "Daily" : "5-day totals"}</span><span>Previous period</span></div>
+      <div className="dash-graph" role="group" aria-label="Token usage compared with previous period"
+        onPointerLeave={() => setPreview(null)}>
         {[0, 25, 50, 75, 100].map(tick => (
           <span className="dash-tick" key={tick} style={{ bottom: tick + "%" }}>
             <span>{formatTokens(Math.round(max * tick / 100))}</span>
           </span>
         ))}
-        {bars.map((bar, i) => (
-          <button key={i} className="dash-day" aria-pressed={i === index}
-            title={`${bar.span} · ${formatNumber(bar.tokens)} tokens · Previous period ${formatNumber(bar.prior)}`}
-            onPointerEnter={() => setIndex(i)} onClick={() => setIndex(i)} onFocus={() => setIndex(i)}>
-            <span className="dash-prior" style={{ height: bar.prior / max * 100 + "%" }} />
-            <span className="dash-fill" style={{ height: bar.tokens / max * 100 + "%" }}>
-              {i === index && <><i/><i/><i/></>}
-            </span>
-            <small>{days === 7 && bar.weekday}<em>{bar.label}</em></small>
-          </button>
-        ))}
-        <div className="dash-marker" style={{ left: (index + .5) * 12.5 + "%", bottom: height + "%", height: (100 - height) + "%" }}>
-          <div>{formatTokens(selected.tokens)}<small>{selected.label}</small></div>
-        </div>
+        {bars.map((bar, i) => {
+          const label = `${bar.span} · ${describe(bar.tokens)} · Previous period ${describe(bar.prior)}`;
+          return <button key={i} className="dash-day" aria-pressed={i === (pinned ?? bars.length - 1)}
+            data-preview={i === index} aria-label={label} title={label}
+            onPointerEnter={() => setPreview(i)}
+            onClick={() => { setPinned(i); setPreview(null); }}
+            onFocus={e => { if (e.currentTarget.matches(":focus-visible")) setPreview(i); }}
+            onBlur={() => setPreview(null)}
+            onKeyDown={e => {
+              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+              e.preventDefault();
+              const next = (i + (e.key === "ArrowRight" ? 1 : -1) + bars.length) % bars.length;
+              setPinned(next);
+              e.currentTarget.parentElement?.querySelectorAll("button")[next].focus();
+            }}>
+            {bar.prior !== null && <span className="dash-prior" style={{ height: bar.prior / max * 100 + "%" }} />}
+            {bar.tokens === null ? <span className="dash-missing">—</span> :
+              <span className="dash-fill" style={{ height: bar.tokens / max * 100 + "%" }}>
+                {i === index && <><i/><i/><i/></>}
+              </span>}
+            <small>{bar.label}</small>
+          </button>;
+        })}
+        <div className="dash-marker" style={{ left: (index + .5) * 100 / bars.length + "%", bottom: height + "%", height: (100 - height) + "%" }} />
+      </div>
+      <div className="dash-readout" aria-live="polite">
+        <span>{selected.span}</span>
+        <b>{selected.tokens === null ? "—" : formatTokens(selected.tokens)}</b>
+        <span>vs {selected.prior === null ? "—" : formatTokens(selected.prior)}</span>
       </div>
     </>}
   </>;

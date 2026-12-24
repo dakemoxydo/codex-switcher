@@ -1,3 +1,4 @@
+import { dayKey, formatTokens, formatExactResetTime, formatResetTime, formatWindowDuration } from "./lib/usageFormat";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AntigravityAuto,
@@ -58,72 +59,20 @@ function formatPlan(plan: string | null): string | null {
   return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
 }
 
-// "time until reset" label, e.g. "4h 55m" / "4d 18h" / "now".
-function formatResetAt(resetAt: number | null | undefined): string | null {
-  if (!resetAt) return null;
-
-  const diff = resetAt - Math.floor(Date.now() / 1000);
-  if (diff <= 0) return "now";
-  if (diff < 60) return `${diff}s`;
-  if (diff < 3600) return `${Math.floor(diff / 60)}m`;
-  if (diff < 86_400) {
-    return `${Math.floor(diff / 3600)}h ${Math.floor((diff % 3600) / 60)}m`;
-  }
-  return `${Math.floor(diff / 86_400)}d ${Math.floor((diff % 86_400) / 3600)}h`;
-}
-
-function formatExactResetTime(
-  resetAt: number | null | undefined,
-  isWeekly: boolean,
-): string | null {
-  if (!resetAt) return null;
-
-  const date = new Date(resetAt * 1000);
-  const diff = resetAt - Math.floor(Date.now() / 1000);
-
-  if (isWeekly && diff > 86_400) {
-    return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(date);
-  }
-
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  const period = date.getHours() >= 12 ? "PM" : "AM";
-  const hour12 = date.getHours() % 12 || 12;
-
-  return `${hour12}:${minutes} ${period}`;
-}
-
-function formatTokens(tokens: number | null | undefined): string {
-  if (tokens === null || tokens === undefined || !Number.isFinite(tokens)) return "--";
-  const abs = Math.abs(tokens);
-  if (abs >= 1_000_000_000) return `${(tokens / 1_000_000_000).toFixed(1)}B`;
-  if (abs >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
-  if (abs >= 1_000) return `${(tokens / 1_000).toFixed(1)}K`;
-  return `${tokens}`;
-}
-
-function dayKey(offset: number): string {
-  const date = new Date();
-  date.setDate(date.getDate() - offset);
-  const year = date.getFullYear();
-  const month = `${date.getMonth() + 1}`.padStart(2, "0");
-  const day = `${date.getDate()}`.padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
 function TrayStats({ stats }: { stats: AccountUsageStats }) {
   const tokens = new Map(stats.daily.map(day => [day.date, day.tokens]));
-  const days = Array.from({ length: 35 }, (_, i) => tokens.get(dayKey(i)) ?? 0);
+  const days = Array.from({ length: 35 }, (_, i) => tokens.get(dayKey(i)));
 
   function stat(label: string, period: number) {
     // Five consecutive periods, ending with today's or this week's total.
     const values = Array.from({ length: 5 }, (_, i) =>
-      days.slice((4 - i) * period, (5 - i) * period).reduce((sum, n) => sum + n, 0)
+      days.slice((4 - i) * period, (5 - i) * period).reduce<number | null>((sum, n) => sum === null || n == null ? null : sum + n, 0)
     );
-    const peak = Math.max(1, ...values);
+    const peak = Math.max(1, ...values.map(n => n ?? 0));
     return (
-      <span className="stat">
+      <span className="stat" title={period === 1 ? "Last five days · tokens per day" : "Last five weeks · tokens per 7 days"}>
         <span className="spark" aria-hidden="true">
-          {values.map((n, i) => <i key={i} style={{ height: `${100 * n / peak}%` }} />)}
+          {values.map((n, i) => <i key={i} style={{ height: `${100 * (n ?? 0) / peak}%` }} />)}
         </span>
         <span><b>{formatTokens(values[4])}</b><small>{label}</small></span>
       </span>
@@ -149,25 +98,22 @@ interface ShownWindow {
   label: string;
   used: number;
   resetAt: number | null;
-  isWeekly: boolean;
 }
 
 function shownWindows(usage: UsageInfo | undefined): ShownWindow[] {
   if (!usage || usage.error) return [];
   const windows = [
     {
-      label: "Session",
+      label: formatWindowDuration(usage.primary_window_minutes || 300) + " limit",
       shortLabel: usage.primary_window_minutes === 300 ? "5h" : undefined,
       used: usage.primary_used_percent,
       resetAt: usage.primary_resets_at,
-      isWeekly: false,
     },
     {
       label: "Weekly",
-      shortLabel: "Week",
+      shortLabel: "Weekly",
       used: usage.secondary_used_percent,
       resetAt: usage.secondary_resets_at,
-      isWeekly: true,
     },
     // The limits of single models come on top of these two
     ...(usage.windows ?? [])
@@ -176,7 +122,6 @@ function shownWindows(usage: UsageInfo | undefined): ShownWindow[] {
         label: window.label,
         used: window.used_percent,
         resetAt: window.resets_at,
-        isWeekly: (window.window_minutes ?? 0) >= 1440,
       })),
   ];
   return windows.filter((window): window is ShownWindow => window.used != null);
@@ -661,9 +606,9 @@ function TrayMenu() {
           <span className={isCurrent ? "block" : "mini"}>
             {windows.map((w, index) => {
               const remaining = Math.min(100, Math.max(0, 100 - w.used));
-              const reset = formatResetAt(w.resetAt);
+              const reset = formatResetTime(w.resetAt);
               const countdown = reset === "now" ? "Resets now" : reset ? `Resets in ${reset}` : "";
-              const title = [w.label, `${remaining.toFixed(0)}% left`, countdown, formatExactResetTime(w.resetAt, w.isWeekly)]
+              const title = [w.label, `${remaining.toFixed(0)}% left`, countdown, formatExactResetTime(w.resetAt)]
                 .filter(Boolean).join(" · ");
               return (
                 <span key={index} className={isCurrent ? "block" : undefined} title={title}>
@@ -688,7 +633,7 @@ function TrayMenu() {
         ) : usage?.error ? (
           <small className="detail">Usage unavailable</small>
         ) : null}
-        {details && <small className="detail">{details}</small>}
+        {!isMasked && details && <small className="detail">{details}</small>}
         {isCurrent && stats?.available && <TrayStats stats={stats} />}
       </button>
     );
@@ -768,7 +713,7 @@ function TrayMenu() {
         ) : activeTab === "codex" ? (
           accounts.length === 0 ? (
             <div className="px-2 py-6 text-center text-xs text-gray-500 dark:text-gray-400">
-              No accounts configured
+              No accounts configured. Open Switcher to add one.
             </div>
           ) : (
             activeFirst(accounts, accounts.find(account => account.is_active)).map((account) =>
@@ -799,7 +744,7 @@ function TrayMenu() {
           )
         ) : providerAccounts.length === 0 ? (
           <div className="px-2 py-6 text-center text-xs text-gray-500 dark:text-gray-400">
-            No accounts configured
+            No accounts configured. Open Switcher to add one.
           </div>
         ) : (
           activeFirst(providerAccounts, activeProviderAccount).map((account) => {

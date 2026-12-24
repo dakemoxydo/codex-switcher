@@ -1,5 +1,6 @@
+import { createPortal } from "react-dom";
 import { SwitcherIcon } from "./SwitcherIcon";
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useRef, useMemo, useState, type ReactNode } from "react";
 import type { UsageInfo } from "../types";
 
 export type AccountSort =
@@ -22,6 +23,8 @@ interface ListedAccount {
 export type AccountLayout = "dashboard" | "grid" | "list";
 
 export interface ViewOptions {
+  listToolbar: HTMLDivElement | null;
+  maskedIds: ReadonlySet<string>;
   layout: AccountLayout;
   onLayoutChange: (layout: AccountLayout) => void;
   refresh: { busy: boolean; run: () => void };
@@ -57,7 +60,6 @@ interface AccountListProps<T extends ListedAccount> extends ViewOptions {
   /** Provider named in the texts, left out for Codex. */
   label?: string;
   emptyHint: string;
-  onAdd: () => void;
   /** `null` while the search is closed. */
   searchQuery: string | null;
   onSearchChange: (query: string) => void;
@@ -191,7 +193,8 @@ export function AccountList<T extends ListedAccount>({
   error,
   label,
   emptyHint,
-  onAdd,
+  listToolbar,
+  maskedIds,
   searchQuery,
   onSearchChange,
   sort,
@@ -211,11 +214,10 @@ export function AccountList<T extends ListedAccount>({
     () => sortAccounts(accounts.filter((account) => account !== activeAccount), shownSort),
     [accounts, activeAccount, shownSort]
   );
-  const visibleOtherAccounts = otherAccounts.filter((account) =>
-    matchesSearch(account, normalizedQuery)
-  );
-  const isActiveVisible =
-    activeAccount !== undefined && matchesSearch(activeAccount, normalizedQuery);
+  const matches = (account: T) => !normalizedQuery ||
+    (!maskedIds.has(account.id) && matchesSearch(account, normalizedQuery));
+  const visibleOtherAccounts = otherAccounts.filter(matches);
+  const isActiveVisible = activeAccount !== undefined && matches(activeAccount);
   const visible = isActiveVisible ? [activeAccount, ...visibleOtherAccounts] : visibleOtherAccounts;
   const selected = picked === null ? null : visible.find((a) => a.id === picked) ?? visible[0];
   const dashboard = layout === "dashboard";
@@ -225,6 +227,39 @@ export function AccountList<T extends ListedAccount>({
     chart: selected === account ? chart : null,
   } : undefined;
   const accountsLabel = label ? `${label} accounts` : "accounts";
+
+  const menu = useRef<HTMLDetailsElement>(null);
+  const stack = useRef<HTMLDivElement>(null);
+  const positions = useRef<Map<Element, DOMRect> | null>(null);
+  function closeMenu() {
+    if (!menu.current) return;
+    menu.current.open = false;
+    menu.current.querySelector("summary")?.focus({ preventScroll: true });
+  }
+  function changeLayout(next: AccountLayout) {
+    closeMenu();
+    onLayoutChange(next);
+  }
+  function changeSort(next: AccountSort) {
+    if (stack.current && next !== sort && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const area = stack.current.getBoundingClientRect();
+      positions.current = new Map();
+      for (const card of Array.from(stack.current.children)) {
+        const rect = card.getBoundingClientRect();
+        if (rect.bottom > area.top && rect.top < area.bottom) positions.current.set(card, rect);
+      }
+    }
+    onSortChange(next);
+  }
+  useLayoutEffect(() => {
+    positions.current?.forEach((before, card) => {
+      const after = card.getBoundingClientRect();
+      const dx = before.x - after.x, dy = before.y - after.y;
+      if (dx || dy) card.animate([{ translate: dx + "px " + dy + "px" }, { translate: "0 0" }],
+        { duration: 200, easing: "ease-out" });
+    });
+    positions.current = null;
+  }, [sort]);
 
   if (loading && accounts.length === 0) {
     return (
@@ -246,36 +281,29 @@ export function AccountList<T extends ListedAccount>({
 
   if (accounts.length === 0) {
     return (
-      <div className="text-center py-20">
-        <div className="h-16 w-16 rounded-2xl bg-gray-100 dark:bg-gray-800 flex items-center justify-center mx-auto mb-4">
-          <span className="text-3xl">👤</span>
-        </div>
+      <div className="provider-empty text-center">
         <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-2">
           No {accountsLabel} yet
         </h2>
         <p className="text-gray-500 dark:text-gray-400 mb-6">{emptyHint}</p>
-        <button
-          onClick={onAdd}
-          className="px-6 py-3 text-sm font-medium rounded-lg bg-gray-900 hover:bg-gray-800 dark:bg-gray-100 dark:hover:bg-gray-200 text-white dark:text-gray-900 transition-colors"
-        >
-          Add Account
-        </button>
+
       </div>
     );
   }
 
   return (
     <div className="sw-accounts">
-      <details className="dash-view" onBlur={e => {
+      {listToolbar && createPortal(<>
+      <details ref={menu} className="dash-view" onBlur={e => {
         if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false;
-      }} onKeyDown={e => { if (e.key === "Escape") e.currentTarget.open = false; }}>
+      }} onKeyDown={e => { if (e.key === "Escape") closeMenu(); }}>
         <summary title="View and sort" aria-label="View and sort"><SwitcherIcon name="view" /></summary>
         <div className="sw-filters">
           <select
             id="other-accounts-sort"
             value={shownSort}
             onChange={(e) =>
-              onSortChange(e.target.value as AccountSort)
+              changeSort(e.target.value as AccountSort)
             }
             aria-label="Sort other accounts"
           >
@@ -300,16 +328,14 @@ export function AccountList<T extends ListedAccount>({
             )}
           </select>
           <div className="sw-segment" role="group" aria-label="Account layout">
-            <button title="Dashboard" aria-pressed={dashboard} onClick={() => onLayoutChange("dashboard")}><SwitcherIcon name="view" /></button>
-            <button title="Grid" aria-pressed={layout === "grid"} onClick={() => onLayoutChange("grid")}><SwitcherIcon name="grid" /></button>
-            <button title="List" aria-pressed={layout === "list"} onClick={() => onLayoutChange("list")}><SwitcherIcon name="list" /></button>
+            <button title="Dashboard" aria-pressed={dashboard} onClick={() => changeLayout("dashboard")}><SwitcherIcon name="dashboard" /></button>
+            <button title="Grid" aria-pressed={layout === "grid"} onClick={() => changeLayout("grid")}><SwitcherIcon name="grid" /></button>
+            <button title="List" aria-pressed={layout === "list"} onClick={() => changeLayout("list")}><SwitcherIcon name="list" /></button>
           </div>
         </div>
       </details>
-      <div className={dashboard ? "dash-board" : undefined} data-interactive={picked !== undefined}>
-        <div className={dashboard ? "dash-accounts" : undefined}>
           {searchQuery !== null && (
-            <div className="dash-search relative w-full mb-4">
+            <div className="dash-search relative w-full ">
               <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-gray-400 dark:text-gray-500">
                 <svg
                   className="h-4 w-4"
@@ -328,7 +354,8 @@ export function AccountList<T extends ListedAccount>({
                 type="search"
                 value={searchQuery}
                 onChange={(event) => onSearchChange(event.target.value)}
-                placeholder="Search accounts by name or email"
+                placeholder="Search accounts"
+                onKeyDown={e => { if (e.key === "Escape") document.querySelector<HTMLButtonElement>('[title="Hide account search"]')?.click(); }}
                 aria-label="Search accounts"
                 autoFocus
                 className="w-full rounded-xl border border-gray-300 bg-white py-2.5 pl-10 pr-10 text-sm text-gray-900 shadow-sm transition-colors placeholder:text-gray-400 focus:border-gray-400 focus:outline-none focus:ring-2 focus:ring-gray-200 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 dark:placeholder:text-gray-500 dark:focus:border-gray-600 dark:focus:ring-gray-800"
@@ -355,7 +382,10 @@ export function AccountList<T extends ListedAccount>({
             </div>
           )}
 
-          <div className={dashboard ? "dash-stack" : layout === "list" ? "sw-list" : "sw-grid"}
+      </>, listToolbar)}
+      <div className={dashboard ? "dash-board" : undefined} data-interactive={picked !== undefined}>
+        <div className={dashboard ? "dash-accounts" : undefined}>
+          <div ref={stack} className={dashboard ? "dash-stack" : layout === "list" ? "sw-list" : "sw-grid"}
             tabIndex={dashboard ? 0 : undefined} aria-label="Accounts" role="region">
             {normalizedQuery && !isActiveVisible && visibleOtherAccounts.length === 0 && (
               <div className="rounded-2xl border border-dashed border-gray-300 px-6 py-12 text-center dark:border-gray-700">

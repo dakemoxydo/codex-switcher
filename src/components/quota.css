@@ -6,6 +6,17 @@
   --foam: #36edff;
 }
 
+[data-provider-theme="claude"] .sw-normal {
+  --deep: #c65330;
+  --surface: #fa8d54;
+  --foam: #ffe4bb;
+}
+[data-provider-theme="antigravity"] .sw-normal {
+  --deep: #693af2;
+  --surface: #9681ff;
+  --foam: #79ecff;
+}
+
 .sw-track.sw-low {
   --deep: #e69805;
   --surface: #ffd13b;

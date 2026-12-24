@@ -1,7 +1,7 @@
 import type { DashboardRow } from "./AccountList";
 import { SwitcherIcon } from "./SwitcherIcon";
 import { RoutingMatch } from "./RoutingMatch";
-import { useCallback, useState, useRef, useEffect } from "react";
+import { useCallback, useLayoutEffect, useState, useRef, useEffect } from "react";
 import type { AccountResetCredits, AccountWithUsage } from "../types";
 import { invokeBackend } from "../lib/platform";
 import { AccountUsageStats } from "./AccountUsageStats";
@@ -9,7 +9,7 @@ import { ResetCreditsMenu } from "./ResetCreditsMenu";
 import { getResetCreditsDisplayCount, queueResetCreditsCheck } from "../lib/resetCredits";
 import { needsRelogin } from "../lib/usageError";
 import { MaskIcon } from "./MaskIcon";
-import { UsageBar, formatResetTime } from "./UsageBar";
+import { UsageBar } from "./UsageBar";
 
 const RESET_CREDITS_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const USAGE_STATS_OPEN_STORAGE_KEY_PREFIX = "usage-stats-open:";
@@ -55,7 +55,7 @@ function formatLastRefresh(date: Date | null): string {
   if (diff < 60) return `${diff}s ago`;
   if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
   if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-  return date.toLocaleDateString();
+  return date.toLocaleDateString("en-US");
 }
 
 let expiryFormatter: Intl.DateTimeFormat | undefined;
@@ -72,7 +72,7 @@ function getSubscriptionStatus(timestamp: string | null | undefined): {
   }
 
   const expiryDate = new Date(timestamp);
-  expiryFormatter ??= new Intl.DateTimeFormat(undefined, {
+  expiryFormatter ??= new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -107,16 +107,6 @@ function getSubscriptionStatus(timestamp: string | null | undefined): {
   };
 }
 
-function BlurredText({ children, blur }: { children: React.ReactNode; blur: boolean }) {
-  return (
-    <span
-      className={`transition-[filter] duration-200 select-none ${blur ? "blur-sm" : ""}`}
-      style={blur ? { userSelect: "none" } : undefined}
-    >
-      {children}
-    </span>
-  );
-}
 
 export function AccountCard({
   dashboard,
@@ -152,19 +142,30 @@ export function AccountCard({
     else dialog.current?.close();
   }, [managing]);
   useEffect(() => { setManaging(false); }, [account.id, !!dashboard]);
-  useEffect(() => {
-    if (!dashboard?.expanded) return;
-    if (entry.current?.parentElement?.scrollTop === 0 && !entry.current?.previousElementSibling) return;
-    const timer = window.setTimeout(() => {
-      const row = entry.current;
-      const stack = row?.parentElement;
-      if (!row || !stack) return;
+  useLayoutEffect(() => {
+    const row = entry.current;
+    const stack = row?.parentElement;
+    if (!dashboard?.expanded || !row || !stack) return;
+    // Keep the selected row visible as both accordion panels resize.
+    const follow = () => {
       const area = stack.getBoundingClientRect();
       const bounds = row.getBoundingClientRect();
-      const delta = bounds.top < area.top ? bounds.top - area.top : Math.max(0, bounds.bottom - area.bottom);
-      if (delta > 1 || delta < -1) stack.scrollBy({top: delta, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
-    }, 400);
-    return () => clearTimeout(timer);
+      const delta = bounds.top < area.top || bounds.height > area.height
+        ? bounds.top - area.top : Math.max(0, bounds.bottom - area.bottom);
+      if (Math.abs(delta) >= 1) stack.scrollTop += delta;
+    };
+    follow();
+    const transitions = row.querySelector(".dash-detail")?.getAnimations() ?? [];
+    if (!transitions.length) return;
+    const observer = new ResizeObserver(follow);
+    observer.observe(row);
+    const stop = () => observer.disconnect();
+    void Promise.allSettled(transitions.map(animation => animation.finished)).then(stop);
+    stack.addEventListener("wheel", stop, { once: true });
+    return () => {
+      stop();
+      stack.removeEventListener("wheel", stop);
+    };
   }, [dashboard?.expanded]);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastRefresh, setLastRefresh] = useState<Date | null>(
@@ -351,7 +352,7 @@ export function AccountCard({
                 }}
                 title={masked ? undefined : `${account.name} — click to rename`}
               >
-                <BlurredText blur={masked}>{account.name}</BlurredText>
+                {masked ? "Hidden account" : account.name}
               </h3>
             )}
           </div>
@@ -391,12 +392,12 @@ export function AccountCard({
           )}
         </div>
 
-        {account.email && (
+        {!masked && account.email && account.email !== account.name && (
           <p className="sw-email truncate">
-            <BlurredText blur={masked}>{account.email}</BlurredText>
+            {account.email}
           </p>
         )}
-        {details && <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">{details}</p>}
+        {!masked && details && <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">{details}</p>}
         {hasResetCredits && compactResetCredits && (
           <div className="mt-1 flex min-w-0 justify-end">
             <ResetCreditsMenu
@@ -460,7 +461,7 @@ export function AccountCard({
             disabled
             className="sw-current"
           >
-            ● Active
+            Active
           </button>
         ) : (
           <button
@@ -571,12 +572,6 @@ export function AccountCard({
     return <div className="sw-card" data-active={isCurrent}>{controls}{stats}</div>;
   }
 
-  const reset = formatResetTime(account.usage?.primary_resets_at);
-  const weekly = formatResetTime(account.usage?.secondary_resets_at);
-  const resetNote = [
-    reset && (reset === "now" ? "Resets now" : `Resets in ${reset}`),
-    weekly && (account.usage?.secondary_window_minutes === 10080 ? "Weekly" : "Next reset") + (weekly === "now" ? " now" : " in " + weekly),
-  ].filter(Boolean).join(" · ");
   return (
     <article ref={entry} className="dash-entry" data-open={dashboard.expanded}>
       <button className="dash-head" aria-expanded={dashboard.expanded} onClick={dashboard.toggle}>
@@ -585,8 +580,10 @@ export function AccountCard({
           {masked ? "••" : Array.from(account.name).slice(0, 2).join("").toUpperCase()}
         </span>
         <span className="dash-who">
-          <b><BlurredText blur={masked}>{account.name}</BlurredText></b>
-          <small><BlurredText blur={masked}>{account.email || details || appName}</BlurredText></small>
+          <b title={masked ? undefined : account.name}>{masked ? "Hidden account" : account.name}</b>
+          <small title={masked ? undefined : account.email || undefined}>
+            {masked ? appName : account.email && account.email !== account.name ? account.email : details || planDisplay || appName}
+          </small>
         </span>
         {isCurrent ? <span className="dash-active">Active</span> : <span className="dash-plan">{planDisplay}</span>}
       </button>
@@ -595,7 +592,6 @@ export function AccountCard({
           <div className="dash-inside">
             <UsageBar usage={account.usage} loading={isRefreshing || account.usageLoading} isProvider={!account.auth_mode} />
             <div className="dash-footer">
-              <small title={resetNote}>{resetNote}</small>
               <button onClick={() => setManaging(true)}>Manage</button>
               {(!isCurrent || needsSignIn) && (
                 <button onClick={onSwitch} disabled={switching || switchDisabled || needsSignIn}
@@ -614,8 +610,10 @@ export function AccountCard({
         {managing && <div className="dash-manage-title"><h2>Manage account</h2>
           <button onClick={() => dialog.current?.close()} aria-label="Close account details">✕</button>
         </div>}
-        {controls}
-        {stats}
+        <div className="manage-scroll">
+          {controls}
+          {stats}
+        </div>
       </dialog>
     </article>
   );

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useSyncExternalStore, useRef, useState, type ComponentProps } from "react";
+import { lazy, Suspense, useLayoutEffect, useMemo, useSyncExternalStore, useRef, useState, type ComponentProps } from "react";
 import { invokeBackend } from "../lib/platform";
 import type { AccountInfo } from "../types";
 import { publishResults, readResults, subscribeResults, type RoutingResult } from "./RoutingMatch";
@@ -32,7 +32,7 @@ export function SettingsWithDiagnostics({ open, diagnosticsOpen, onDiagnosticsCh
   const [model, setModel] = useState("gpt-6.3-astra");
   const results = useSyncExternalStore(subscribeResults, readResults);
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element || !diagnosticsOpen) return;
     element.showModal();
@@ -143,7 +143,7 @@ export function SettingsWithDiagnostics({ open, diagnosticsOpen, onDiagnosticsCh
           </div>
           <div className="sw-diagnostic-body">
             <p className="text-gray-500 dark:text-gray-400">
-              Dubias compares three replies locally. A 99% or higher match suggests a model, but cannot prove which model answered.
+              Dubias compares three replies locally. A 99% match suggests a model but cannot prove which one answered.
             </p>
             <p className="text-amber-700 dark:text-amber-300">
               Uses subscription quota. Up to 3 requests per ChatGPT account ({targets.length * 3} total). API keys are skipped.
@@ -179,6 +179,8 @@ export function SettingsWithDiagnostics({ open, diagnosticsOpen, onDiagnosticsCh
                 </p>
               </div>
             ) : <p role="status" className="text-xs text-gray-500 dark:text-gray-400">{summary}</p>}
+          </div>
+          <div className="sw-results" tabIndex={0} role="region" aria-label="Diagnostic results">
             <div className="sw-result"><span>Account</span><span>Estimated match</span></div>
             {targets.map(({ id, name }, index) => {
               const result = results[id];
