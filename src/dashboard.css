@@ -134,22 +134,26 @@ main.sw-shell { position:relative; padding-bottom:12px; }
   .dash-stack { scrollbar-width:auto; scrollbar-color:auto; }
   .dash-stack::-webkit-scrollbar { width:14px; }
   .dash-stack::-webkit-scrollbar-button { display:none; }
+  .dash-stack::-webkit-scrollbar-track,
+  .dash-stack::-webkit-scrollbar-thumb {
+    border:3px solid transparent;
+    border-radius:999px;
+  }
   .dash-stack::-webkit-scrollbar-track {
-    background:var(--face);
-    background-clip:padding-box;
-    border:solid transparent;
-    border-width:0 3px 0 5px;
-    border-radius:16px;
+    background:var(--face) padding-box;
   }
   .dash-stack::-webkit-scrollbar-thumb {
     min-height:36px;
-    border-radius:16px;
-    border:solid transparent;
-    border-width:0 3px 0 5px;
-    background:linear-gradient(180deg,#59afff,#1176f8) padding-box;
+    background:
+      radial-gradient(circle at 36% 84%,transparent 1px,#fff9 1.5px,transparent 2.2px),
+      radial-gradient(circle at 64% 68%,transparent 1.4px,#fff8 2px,transparent 2.6px),
+      radial-gradient(circle at 36% 45%,#fff9 .6px,transparent 1.5px),
+      linear-gradient(#207fff,#004af3 44%,#008bfa 75%,#18edff);
+    background-clip:padding-box;
+    box-shadow:inset 0 0 3px #a4efffb0;
   }
-  .dash-stack::-webkit-scrollbar-thumb:hover { background:linear-gradient(#8edbff,#3394ff) padding-box; }
-  .dash-stack::-webkit-scrollbar-thumb:active { background:#1676ff padding-box; }
+  .dash-stack::-webkit-scrollbar-thumb:hover { box-shadow:inset 0 0 5px #a4efff; }
+  .dash-stack::-webkit-scrollbar-thumb:active { box-shadow:inset 0 0 4px #004af3; }
 }
 .dash-search { flex:none; }
 .dash-search small { position:absolute; right:40px; top:12px; color:var(--muted); pointer-events:none; }
@@ -171,7 +175,6 @@ main.sw-shell { position:relative; padding-bottom:12px; }
 .dash-head:hover { background:#8088960c; }
 .dash-head>svg { flex:none; width:16px; }
 .dash-head[aria-expanded=true]>svg:first-child { transform:rotate(90deg); }
-.dash-head[aria-expanded=true]>svg:last-child { transform:rotate(45deg); }
 .dash-avatar {
   width:41px; height:41px; display:grid; place-items:center; flex:none;
   border-radius:13px; background:linear-gradient(140deg,#ffffff0c,transparent),var(--face);

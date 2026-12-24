@@ -589,7 +589,6 @@ export function AccountCard({
           <small><BlurredText blur={masked}>{account.email || details || appName}</BlurredText></small>
         </span>
         {isCurrent ? <span className="dash-active">Active</span> : <span className="dash-plan">{planDisplay}</span>}
-        <SwitcherIcon name="plus" />
       </button>
       <div className="dash-detail" inert={!dashboard.expanded}>
         <div className="dash-clip">
