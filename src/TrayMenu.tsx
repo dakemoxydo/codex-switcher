@@ -12,7 +12,7 @@ import type {
 } from "./types";
 import { QuotaTrack } from "./components/QuotaTrack";
 import { BetaBadge } from "./components/BetaBadge";
-import { PROVIDER_LABELS, PROVIDER_TABS } from "./lib/providers";
+import { ProviderMark, ProviderTabs } from "./components/ProviderTabs";
 import { allowQuotaReads, antigravityUsage, readsQuotaAlone } from "./lib/antigravity";
 import { useClaudeAutoWarmup } from "./hooks/useClaudeAutoWarmup";
 import { PROVIDER_ACCOUNTS_CHANGED_EVENT } from "./hooks/useProviderAccounts";
@@ -723,11 +723,9 @@ function TrayMenu() {
         };
 
   return (
-    <div className="tray">
+    <div className="tray" data-provider-theme={activeTab}>
       <header>
-        <span className="logo" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><path d="M5 7h15m-4-4 4 4-4 4M19 17H4m4-4-4 4 4 4" /></svg>
-        </span>
+        <ProviderMark active={activeTab} />
         <h1>Switcher</h1>
         {activeTab !== "codex" && <BetaBadge />}
         {auto && (
@@ -753,21 +751,13 @@ function TrayMenu() {
         </button>
       </header>
 
-      <nav aria-label="Provider">
-        <i style={{ transform: `translateX(${PROVIDER_TABS.indexOf(activeTab) * 100}%)` }} />
-        {PROVIDER_TABS.map((tab) => (
-          <button
-            key={tab}
-            aria-pressed={activeTab === tab}
-            onClick={() => {
-              openTab(tab);
-              selectTrayTab(tab, true);
-            }}
-          >
-            {PROVIDER_LABELS[tab]}
-          </button>
-        ))}
-      </nav>
+      <ProviderTabs
+        active={activeTab}
+        onSelect={tab => {
+          openTab(tab);
+          selectTrayTab(tab, true);
+        }}
+      />
 
       <main key={activeTab} tabIndex={0} aria-label="Accounts">
       {loading ? (

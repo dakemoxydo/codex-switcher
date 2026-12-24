@@ -47,17 +47,6 @@
 }
 .sw-top { padding: 6px 0 15px; }
 .sw-top h1 { font-size: 17px; font-weight: 650; }
-.sw-logo {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  background: #ff8951;
-  color: #20150f;
-  border-radius: 10px;
-}
-.sw-logo svg { width: 22px; height: 22px; stroke-width: 2.4; }
 .sw-tools { gap: 2px; }
 .sw-tools > button,.sw-tools > div:not(.add-group) > button,.sw-segment button,.sw-dialog-title button {
   display: grid;

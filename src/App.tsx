@@ -13,7 +13,7 @@ import { SettingsWithDiagnostics } from "./components/RoutingDiagnostics";
 import { keepProcessInfo } from "./lib/processInfo";
 import { readsQuotaAlone } from "./lib/antigravity";
 import { selectTrayTab } from "./lib/trayTitle";
-import { PROVIDER_LABELS, PROVIDER_TABS } from "./lib/providers";
+import { ProviderMark, ProviderTabs } from "./components/ProviderTabs";
 import { CLAUDE_REOPEN_STORAGE_KEY, desktopReopenArgs, finishForceClose } from "./lib/desktopReopen";
 import { ANTIGRAVITY_CLOSE_PREFERENCE_STORAGE_KEY, CLAUDE_CLOSE_PREFERENCE_STORAGE_KEY } from "./lib/codexClosePreference";
 import { useForceCloseCodexProcesses } from "./hooks/useForceCloseCodexProcesses";
@@ -1694,7 +1694,7 @@ function App() {
   };
 
   return (
-    <div data-dashboard={!isAntigravity && layout === "dashboard"} className="switcher min-h-screen bg-gray-50 text-gray-900 dark:bg-gray-950 dark:text-gray-100">
+    <div data-provider-theme={activeProvider} data-dashboard={!isAntigravity && layout === "dashboard"} className="switcher min-h-screen bg-gray-50 text-gray-900 dark:bg-gray-950 dark:text-gray-100">
       <WindowResizeBorders isMaximized={isWindowMaximized} />
       <header className="sw-header sticky top-0 z-40 border-b border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
         <div className="sw-titlebar flex h-9 items-center bg-white px-3 dark:bg-gray-900">
@@ -1752,7 +1752,7 @@ function App() {
         <div className="sw-shell">
           <div className="sw-top">
             <div className="flex items-center gap-3 min-w-0 flex-1">
-              <span className="sw-logo"><SwitcherIcon name="switcher" /></span>
+              <ProviderMark active={activeProvider} />
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100 tracking-tight">
@@ -1763,25 +1763,7 @@ function App() {
               </div>
             </div>
 
-            <div className="dash-tabs">
-              {isTauriRuntime() && <i style={{transform: `translateX(${PROVIDER_TABS.indexOf(activeProvider)*100}%)`}} />}
-            {/* The browser version only serves Codex */}
-            {isTauriRuntime() && PROVIDER_TABS.map((tab) => {
-              const isSelected = activeProvider === tab;
-              return (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => pickTab(tab)}
-                  aria-label={PROVIDER_LABELS[tab]}
-                  aria-pressed={isSelected}
-                >
-
-                  {PROVIDER_LABELS[tab]}
-                </button>
-              );
-            })}
-            </div>
+            {isTauriRuntime() && <ProviderTabs active={activeProvider} onSelect={pickTab} />}
             <div className="sw-tools">
               <button
                 onClick={shownApp.onToggleMaskAll}
