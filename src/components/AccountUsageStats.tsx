@@ -53,9 +53,13 @@ function formatTokens(tokens: number | null | undefined): string {
   return `${tokens}`;
 }
 
+let numberFormatter: Intl.NumberFormat | undefined;
+let dayFormatter: Intl.DateTimeFormat | undefined;
+
 function formatNumber(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "--";
-  return new Intl.NumberFormat().format(value);
+  numberFormatter ??= new Intl.NumberFormat();
+  return numberFormatter.format(value);
 }
 
 function formatPercent(value: number | null | undefined): string {
@@ -75,7 +79,12 @@ function formatDuration(seconds: number | null | undefined): string {
 function formatDateLabel(date: string): string {
   const parsed = new Date(`${date}T12:00:00`);
   if (Number.isNaN(parsed.getTime())) return date;
-  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(parsed);
+  return shortDate(parsed);
+}
+
+function shortDate(date: Date): string {
+  dayFormatter ??= new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+  return dayFormatter.format(date);
 }
 
 function formatGeneratedAt(value: string | null): string {
@@ -86,7 +95,7 @@ function formatGeneratedAt(value: string | null): string {
   if (diff < 60_000) return "just now";
   if (diff < 60 * 60_000) return `${Math.floor(diff / 60_000)}m ago`;
   if (diff < 24 * 60 * 60_000) return `${Math.floor(diff / (60 * 60_000))}h ago`;
-  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(date);
+  return shortDate(date);
 }
 
 function dayKey(offset: number): string {
@@ -407,13 +416,13 @@ export function AccountUsageStats({
     void loadStats(true);
   }, [enabled, loadStats, open, usage, usageLoading]);
 
+  if (!open) return null;
+
   const currentStats = stats?.account_id === accountId ? stats : null;
   const generatedAt = currentStats ? formatGeneratedAt(currentStats.generated_at) : "";
   const todayTokens = currentStats ? sumDays(currentStats.daily, 1) : null;
   const sevenDayTokens = currentStats ? sumDays(currentStats.daily, 7) : null;
   const thirtyDayTokens = currentStats ? sumDays(currentStats.daily, 30) : null;
-
-  if (!open) return null;
 
   return (
     <div className="mt-4 border-t border-gray-200 pt-3 dark:border-gray-800">

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { lazy, Suspense, useMemo, useRef, useState, type ComponentProps } from "react";
 import { invokeBackend } from "../lib/platform";
 import type { AccountInfo } from "../types";
 
@@ -17,8 +17,17 @@ const errors: Record<string, string> = {
   inconclusive: "Inconclusive",
 };
 
-export function useRoutingDiagnostics(accounts: AccountInfo[], masked: Set<string>) {
-  const targets = accounts.filter((account) => account.auth_mode === "chat_g_p_t");
+const SettingsModal = lazy(() => import("./SettingsModal").then(m => ({ default: m.SettingsModal })));
+
+type SettingsProps = Omit<ComponentProps<typeof SettingsModal>, "routingDiagnostics"> & {
+  open: boolean;
+  accounts: AccountInfo[];
+  masked: Set<string>;
+};
+
+// Keep the queue alive when settings close without rendering App on every progress event.
+export function SettingsWithDiagnostics({ open, accounts, masked, ...props }: SettingsProps) {
+  const targets = useMemo(() => accounts.filter((account) => account.auth_mode === "chat_g_p_t"), [accounts]);
   const [model, setModel] = useState("gpt-6.3-astra");
   const [results, setResults] = useState<Record<string, Result>>({});
   const [progress, setProgress] = useState<Progress | null>(null);
@@ -98,11 +107,13 @@ export function useRoutingDiagnostics(accounts: AccountInfo[], masked: Set<strin
     }
   }
 
+  if (!open) return null;
+
   const accountName = progress && !masked.has(progress.id)
     ? targets.find((account) => account.id === progress.id)?.name
     : null;
 
-  return (
+  const diagnostics = (
     <section className="space-y-2 border-t border-gray-200 pt-4 text-sm dark:border-gray-700">
       <h3 className="font-medium text-gray-900 dark:text-gray-100">Model routing diagnostics</h3>
       <p className="text-gray-500 dark:text-gray-400">
@@ -160,5 +171,10 @@ export function useRoutingDiagnostics(accounts: AccountInfo[], masked: Set<strin
         );
       })}
     </section>
+  );
+  return (
+    <Suspense fallback={null}>
+      <SettingsModal {...props} routingDiagnostics={diagnostics} />
+    </Suspense>
   );
 }

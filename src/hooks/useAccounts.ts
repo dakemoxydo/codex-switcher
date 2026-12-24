@@ -120,17 +120,22 @@ export function useAccounts() {
             const metadata = await invokeBackend<AccountInfo>("refresh_account_metadata", {
               accountId: account.id,
             });
-            setAccounts((prev) =>
-              prev.map((item) =>
-                item.id === account.id
-                  ? {
-                      ...item,
-                      plan_type: metadata.plan_type,
-                      subscription_expires_at: metadata.subscription_expires_at,
-                    }
-                  : item
-              )
-            );
+            setAccounts((prev) => {
+              const index = prev.findIndex((item) => item.id === account.id);
+              const item = prev[index];
+              if (
+                !item ||
+                (item.plan_type === metadata.plan_type &&
+                  item.subscription_expires_at === metadata.subscription_expires_at)
+              ) return prev;
+              const next = prev.slice();
+              next[index] = {
+                ...item,
+                plan_type: metadata.plan_type,
+                subscription_expires_at: metadata.subscription_expires_at,
+              };
+              return next;
+            });
           } catch (err) {
             console.warn("Failed to refresh account metadata:", err);
           } finally {
@@ -468,17 +473,11 @@ export function useAccounts() {
   }, [loadAccounts, refreshMetadata, refreshUsage]);
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-
-    void (async () => {
-      if (!("__TAURI_INTERNALS__" in window)) return;
-      const { listen } = await import("@tauri-apps/api/event");
-      unlisten = await listen("accounts-changed", () => {
-        void loadAccounts(true);
-      });
-    })();
-
-    return () => unlisten?.();
+    if (!isTauriRuntime()) return;
+    const subscription = import("@tauri-apps/api/event").then(({ listen }) =>
+      listen("accounts-changed", () => void loadAccounts(true))
+    );
+    return () => void subscription.then((unlisten) => unlisten()).catch(() => {});
   }, [loadAccounts]);
 
   return {

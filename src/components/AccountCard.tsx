@@ -53,6 +53,8 @@ function formatLastRefresh(date: Date | null): string {
   return date.toLocaleDateString();
 }
 
+let expiryFormatter: Intl.DateTimeFormat | undefined;
+
 function getSubscriptionStatus(timestamp: string | null | undefined): {
   label: string;
   className: string;
@@ -65,11 +67,12 @@ function getSubscriptionStatus(timestamp: string | null | undefined): {
   }
 
   const expiryDate = new Date(timestamp);
-  const formattedDate = new Intl.DateTimeFormat(undefined, {
+  expiryFormatter ??= new Intl.DateTimeFormat(undefined, {
     month: "short",
     day: "numeric",
     year: "numeric",
-  }).format(expiryDate);
+  });
+  const formattedDate = expiryFormatter.format(expiryDate);
 
   const remainingMs = expiryDate.getTime() - Date.now();
   if (remainingMs <= 0) {
@@ -136,7 +139,7 @@ export function AccountCard({
 }: AccountCardProps) {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastRefresh, setLastRefresh] = useState<Date | null>(
-    account.usage && !account.usage.error ? new Date() : null
+    () => account.usage && !account.usage.error ? new Date() : null
   );
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState(account.name);
@@ -282,6 +285,7 @@ export function AccountCard({
     setResetCreditsFailures(0);
 
     void loadResetCredits();
+    if (account.auth_mode !== "chat_g_p_t") return;
     const timer = window.setInterval(() => {
       void loadResetCredits();
     }, RESET_CREDITS_REFRESH_INTERVAL_MS);
@@ -290,7 +294,7 @@ export function AccountCard({
       resetRequestSeq.current += 1;
       window.clearInterval(timer);
     };
-  }, [loadResetCredits]);
+  }, [account.auth_mode, loadResetCredits]);
 
   useEffect(() => {
     if (!resetCreditsError || resetCreditsFailures < 1 || resetCreditsFailures > 3) return;

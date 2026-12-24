@@ -21,11 +21,14 @@ function formatResetTime(resetAt: number | null | undefined): string {
   return `${Math.floor(diff / 86_400)}d ${Math.floor((diff % 86_400) / 3600)}h`;
 }
 
+let monthFormatter: Intl.DateTimeFormat | undefined;
+
 function formatExactResetTime(resetAt: number | null | undefined): string {
   if (!resetAt) return "";
 
   const date = new Date(resetAt * 1000);
-  const month = new Intl.DateTimeFormat(undefined, { month: "long" }).format(date);
+  monthFormatter ??= new Intl.DateTimeFormat(undefined, { month: "long" });
+  const month = monthFormatter.format(date);
   const day = date.getDate();
   const minutes = String(date.getMinutes()).padStart(2, "0");
   const period = date.getHours() >= 12 ? "PM" : "AM";
