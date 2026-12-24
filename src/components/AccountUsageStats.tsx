@@ -346,37 +346,49 @@ function UsageChart({ stats, enabled, onManage }: {
   const [days, setDays] = useState(7);
   const [pinned, setPinned] = useState<number | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
+  const [compare, setCompare] = useState(false);
   const history = useMemo(() => {
     if (!stats?.available || !stats.daily.length) return null;
     const amounts = new Map(stats.daily.map(day => [day.date, day.tokens]));
     const dates = Array.from({ length: days * 2 }, (_, i) => dayKey(days * 2 - i - 1));
     const values = dates.map(date => amounts.get(date));
     function sum(start: number, count: number) {
-      let total = 0;
+      let total = 0, reported = 0;
       for (let i = start; i < start + count; i++) {
         const value = values[i];
-        if (value == null) return null;
+        if (value == null) continue;
         total += value;
+        reported++;
       }
-      return total;
+      return { tokens: reported ? total : null, reported };
     }
     const step = days === 7 ? 1 : 5;
     const bars = Array.from({ length: days / step }, (_, i) => {
       const start = days + i * step;
       const label = formatDateLabel(dates[start]);
       const span = step === 1 ? label : label + " – " + formatDateLabel(dates[start + step - 1]);
-      return { label, span, tokens: sum(start, step), prior: sum(start - days, step) };
+      const current = sum(start, step);
+      const previous = sum(start - days, step);
+      return { label, span, ...current, prior: previous.reported === step ? previous.tokens : null };
     });
-    const total = sum(days, days);
+    const { tokens: total, reported } = sum(days, days);
+    if (total === null) return null;
     const previous = sum(0, days);
-    const change = total !== null && previous ? Math.round((total / previous - 1) * 100) : null;
-    const max = Math.max(4, ...bars.flatMap(b => [b.tokens ?? 0, b.prior ?? 0]));
-    return { bars, max, total, change };
+    const change = reported === days && previous.reported === days && previous.tokens
+      ? Math.round((total / previous.tokens - 1) * 100) : null;
+    const lastReported = bars.reduce((last, bar, i) => bar.tokens === null ? last : i, 0);
+    const latest = bars.reduce((last, bar, i) => bar.tokens ? i : last, lastReported);
+    return { bars, total, reported, change, latest, step };
   }, [stats, days]);
-  const { bars, max, total, change } = history ?? { bars: [], max: 1, total: null, change: null };
-  const index = preview ?? pinned ?? bars.length - 1;
+  const { bars, total, reported, change, latest, step } = history ??
+    { bars: [], total: 0, reported: 0, change: null, latest: 0, step: 1 };
+  const hasPrior = bars.some(b => b.prior !== null);
+  const comparing = compare && hasPrior;
+  const peak = Math.max(4, ...bars.map(b => Math.max(b.tokens ?? 0, comparing ? b.prior ?? 0 : 0)));
+  const unit = 10 ** Math.floor(Math.log10(peak / 4));
+  const max = 4 * Math.ceil(peak / (4 * unit)) * unit;
+  const index = preview ?? pinned ?? latest;
   const selected = bars[index];
-  const height = (selected?.tokens ?? 0) / max * 100;
   const describe = (value: number | null) => value === null ? "no data" : formatNumber(value) + " tokens";
 
   return <>
@@ -398,13 +410,18 @@ function UsageChart({ stats, enabled, onManage }: {
       </div>
     ) : <>
       <div className="dash-summary">
-        {total === null ? "Incomplete history" : !change ? `${formatTokens(total)} tokens used`
+        {!change ? `${formatTokens(total)} tokens used`
           : `You used ${Math.abs(change)}% ${change < 0 ? "fewer" : "more"} tokens`}
-        <small>{total === null ? "Missing days marked with a dash" : change === null ? `in the last ${days} days` : change === 0 ? "about the same as last period" :
+        <small>{reported < days ? `Data for ${reported} of ${days} days` : change === null ? `in the last ${days} days` : change === 0 ? "about the same as last period" :
           days === 7 ? "than last week" : "than the previous 30 days"}</small>
       </div>
-      <div className="dash-legend"><span>{days === 7 ? "Daily" : "5-day totals"}</span><span>Previous period</span></div>
-      <div className="dash-graph" role="group" aria-label="Token usage compared with previous period"
+      <div className="dash-legend">
+        <span>{days === 7 ? "Daily" : "5-day totals"}</span>
+        {hasPrior && <button aria-pressed={comparing} onClick={() => setCompare(!comparing)}
+          title="Compare with the previous period">{comparing ? "Previous period" : "Compare"}</button>}
+      </div>
+      <div className="dash-graph" data-compare={comparing} role="group"
+        aria-label={comparing ? "Token usage compared with previous period" : "Token usage"}
         onPointerLeave={() => setPreview(null)}>
         {[0, 25, 50, 75, 100].map(tick => (
           <span className="dash-tick" key={tick} style={{ bottom: tick + "%" }}>
@@ -412,8 +429,9 @@ function UsageChart({ stats, enabled, onManage }: {
           </span>
         ))}
         {bars.map((bar, i) => {
-          const label = `${bar.span} · ${describe(bar.tokens)} · Previous period ${describe(bar.prior)}`;
-          return <button key={i} className="dash-day" aria-pressed={i === (pinned ?? bars.length - 1)}
+          const coverage = bar.reported && bar.reported < step ? ` (${bar.reported}/${step} days)` : "";
+          const label = `${bar.span} · ${describe(bar.tokens)}${coverage} · Previous period ${describe(bar.prior)}`;
+          return <button key={i} className="dash-day" aria-pressed={i === (pinned ?? latest)}
             data-preview={i === index} aria-label={label} title={label}
             onPointerEnter={() => setPreview(i)}
             onClick={() => { setPinned(i); setPreview(null); }}
@@ -426,20 +444,20 @@ function UsageChart({ stats, enabled, onManage }: {
               setPinned(next);
               e.currentTarget.parentElement?.querySelectorAll("button")[next].focus();
             }}>
-            {bar.prior !== null && <span className="dash-prior" style={{ height: bar.prior / max * 100 + "%" }} />}
-            {bar.tokens === null ? <span className="dash-missing">—</span> :
-              <span className="dash-fill" style={{ height: bar.tokens / max * 100 + "%" }}>
-                {i === index && <><i/><i/><i/></>}
+            {comparing && <span className="dash-prior" style={{ height: bar.prior ? `max(2px, ${bar.prior / max * 100}%)` : 0 }} />}
+            {bar.tokens === null ? <span className="dash-missing" /> :
+              <span className="dash-fill" style={{ height: bar.tokens ? `max(2px, ${bar.tokens / max * 100}%)` : 0 }}>
+                {i === index && bar.tokens / max > .15 && <><i/><i/><i/></>}
               </span>}
             <small>{bar.label}</small>
           </button>;
         })}
-        <div className="dash-marker" style={{ left: (index + .5) * 100 / bars.length + "%", bottom: height + "%", height: (100 - height) + "%" }} />
       </div>
       <div className="dash-readout" aria-live="polite">
         <span>{selected.span}</span>
-        <b>{selected.tokens === null ? "—" : formatTokens(selected.tokens)}</b>
-        <span>vs {selected.prior === null ? "—" : formatTokens(selected.prior)}</span>
+        <b>{selected.tokens === null ? "No data" : formatTokens(selected.tokens)}</b>
+        {selected.reported > 0 && selected.reported < step && <span>{selected.reported}/{step} days</span>}
+        {comparing && selected.reported === step && selected.prior !== null && <span>vs {formatTokens(selected.prior)}</span>}
       </div>
     </>}
   </>;
