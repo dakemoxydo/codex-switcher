@@ -36,6 +36,8 @@ export interface UsageInfo {
   has_credits: boolean | null;
   unlimited_credits: boolean | null;
   credits_balance: string | null;
+  /** Claude only: Codex accounts load theirs with `get_account_reset_credits`. */
+  reset_credits?: AccountResetCredits;
   error: string | null;
 }
 
@@ -166,6 +168,8 @@ export interface ProviderAccountInfo {
   id: string;
   provider: ExternalProvider;
   name: string;
+  /** The name is a made-up one, because no email is known. */
+  is_name_missing?: boolean;
   email: string | null;
   plan_type: string | null;
   is_active: boolean;
