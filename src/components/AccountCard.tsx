@@ -1,3 +1,4 @@
+import type { DashboardRow } from "./AccountList";
 import { SwitcherIcon } from "./SwitcherIcon";
 import { RoutingMatch } from "./RoutingMatch";
 import { useCallback, useState, useRef, useEffect } from "react";
@@ -8,7 +9,7 @@ import { ResetCreditsMenu } from "./ResetCreditsMenu";
 import { getResetCreditsDisplayCount, queueResetCreditsCheck } from "../lib/resetCredits";
 import { needsRelogin } from "../lib/usageError";
 import { MaskIcon } from "./MaskIcon";
-import { UsageBar } from "./UsageBar";
+import { UsageBar, formatResetTime } from "./UsageBar";
 
 const RESET_CREDITS_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const USAGE_STATS_OPEN_STORAGE_KEY_PREFIX = "usage-stats-open:";
@@ -16,6 +17,8 @@ const USAGE_STATS_OPEN_STORAGE_KEY_PREFIX = "usage-stats-open:";
 type CodexOnly = "auth_mode" | "subscription_expires_at";
 
 interface AccountCardProps {
+  deletePending?: boolean;
+  dashboard?: DashboardRow;
   /** Accounts of other providers than Codex have no auth mode. */
   account: Omit<AccountWithUsage, CodexOnly> & Partial<Pick<AccountWithUsage, CodexOnly>>;
   /** Shown as the active account, though a switch may still have something to do. */
@@ -107,7 +110,7 @@ function getSubscriptionStatus(timestamp: string | null | undefined): {
 function BlurredText({ children, blur }: { children: React.ReactNode; blur: boolean }) {
   return (
     <span
-      className={`transition-all duration-200 select-none ${blur ? "blur-sm" : ""}`}
+      className={`transition-[filter] duration-200 select-none ${blur ? "blur-sm" : ""}`}
       style={blur ? { userSelect: "none" } : undefined}
     >
       {children}
@@ -116,6 +119,8 @@ function BlurredText({ children, blur }: { children: React.ReactNode; blur: bool
 }
 
 export function AccountCard({
+  dashboard,
+  deletePending,
   account,
   isCurrent = account.is_active,
   appName = "Codex",
@@ -139,6 +144,28 @@ export function AccountCard({
   autoWarmupLabel,
   onToggleAutoWarmup,
 }: AccountCardProps) {
+  const [managing, setManaging] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const entry = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (managing) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [managing]);
+  useEffect(() => { setManaging(false); }, [account.id, !!dashboard]);
+  useEffect(() => {
+    if (!dashboard?.expanded) return;
+    if (entry.current?.parentElement?.scrollTop === 0 && !entry.current?.previousElementSibling) return;
+    const timer = window.setTimeout(() => {
+      const row = entry.current;
+      const stack = row?.parentElement;
+      if (!row || !stack) return;
+      const area = stack.getBoundingClientRect();
+      const bounds = row.getBoundingClientRect();
+      const delta = bounds.top < area.top ? bounds.top - area.top : Math.max(0, bounds.bottom - area.bottom);
+      if (delta > 1 || delta < -1) stack.scrollBy({top: delta, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [dashboard?.expanded]);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastRefresh, setLastRefresh] = useState<Date | null>(
     () => account.usage && !account.usage.error ? new Date() : null
@@ -296,18 +323,15 @@ export function AccountCard({
     return () => window.clearTimeout(timer);
   }, [loadResetCredits, resetCreditsError, resetCreditsFailures]);
 
-  return (
-    <div
-      className="sw-card"
-      data-active={isCurrent}
-    >
+  const controls = (!dashboard || managing) && (
+    <>
       <div className="sw-identity">
         <span className="sw-avatar" aria-hidden="true">
           {masked ? "••" : Array.from(account.name).slice(0, 2).join("").toUpperCase()}
         </span>
         <div className="mb-1 flex min-w-0 flex-wrap items-center gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            {isEditing ? (
+            {isEditing && !masked ? (
               <input
                 ref={inputRef}
                 type="text"
@@ -407,7 +431,7 @@ export function AccountCard({
         <div className="sw-wide flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
           <span>Your login needs renewing.</span>
           <button
-            onClick={onRelogin}
+            onClick={() => { setManaging(false); onRelogin?.(); }}
             disabled={switching || switchDisabled}
             className="rounded-lg border border-amber-300 px-3 py-1.5 font-medium hover:bg-amber-100 dark:border-amber-700 dark:hover:bg-amber-900/40 disabled:opacity-50"
           >
@@ -440,7 +464,7 @@ export function AccountCard({
           </button>
         ) : (
           <button
-            onClick={onSwitch}
+            onClick={() => { setManaging(false); onSwitch(); }}
             disabled={switching || switchDisabled || needsSignIn}
             className="sw-switch"
             title={
@@ -524,19 +548,76 @@ export function AccountCard({
           className="px-3 py-2 text-sm rounded-lg bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/40 text-red-600 dark:text-red-300 transition-colors"
           title="Remove account"
         >
-          <SwitcherIcon name="trash" />
+          {managing && deletePending ? "Confirm removal" : <SwitcherIcon name="trash" />}
         </button>
       </div>
 
-      {account.auth_mode && (
-        <AccountUsageStats
-          accountId={account.id}
-          enabled={account.auth_mode === "chat_g_p_t"}
-          open={statsOpen}
-          usage={account.usage}
-          usageLoading={account.usageLoading}
-        />
-      )}
-    </div>
+    </>
+  );
+
+  const stats = account.auth_mode && (
+    <AccountUsageStats
+      chart={dashboard?.chart}
+      onManage={() => setManaging(true)}
+      accountId={account.id}
+      enabled={account.auth_mode === "chat_g_p_t"}
+      open={statsOpen && (!dashboard || managing)}
+      usage={account.usage}
+      usageLoading={account.usageLoading}
+    />
+  );
+
+  if (!dashboard) {
+    return <div className="sw-card" data-active={isCurrent}>{controls}{stats}</div>;
+  }
+
+  const reset = formatResetTime(account.usage?.primary_resets_at);
+  const weekly = formatResetTime(account.usage?.secondary_resets_at);
+  const resetNote = [
+    reset && (reset === "now" ? "Resets now" : `Resets in ${reset}`),
+    weekly && (account.usage?.secondary_window_minutes === 10080 ? "Weekly" : "Next reset") + (weekly === "now" ? " now" : " in " + weekly),
+  ].filter(Boolean).join(" · ");
+  return (
+    <article ref={entry} className="dash-entry" data-open={dashboard.expanded}>
+      <button className="dash-head" aria-expanded={dashboard.expanded} onClick={dashboard.toggle}>
+        <SwitcherIcon name="chevron" />
+        <span className="dash-avatar" aria-hidden="true">
+          {masked ? "••" : Array.from(account.name).slice(0, 2).join("").toUpperCase()}
+        </span>
+        <span className="dash-who">
+          <b><BlurredText blur={masked}>{account.name}</BlurredText></b>
+          <small><BlurredText blur={masked}>{account.email || details || appName}</BlurredText></small>
+        </span>
+        {isCurrent ? <span className="dash-active">Active</span> : <span className="dash-plan">{planDisplay}</span>}
+        <SwitcherIcon name="plus" />
+      </button>
+      <div className="dash-detail" inert={!dashboard.expanded}>
+        <div className="dash-clip">
+          <div className="dash-inside">
+            <UsageBar usage={account.usage} loading={isRefreshing || account.usageLoading} isProvider={!account.auth_mode} />
+            <div className="dash-footer">
+              <small title={resetNote}>{resetNote}</small>
+              <button onClick={() => setManaging(true)}>Manage</button>
+              {(!isCurrent || needsSignIn) && (
+                <button onClick={onSwitch} disabled={switching || switchDisabled || needsSignIn}
+                  title={appRunning ? `Close running ${appName} processes and switch account` : undefined}>
+                  {appRunning && <SwitcherIcon name="alert" />}
+                  {switching ? "Switching…" : needsSignIn ? "Sign-in needed" : switchLabel}
+                </button>
+              )}
+            </div>
+            {account.auth_mode === "chat_g_p_t" && <RoutingMatch id={account.id} hideEmpty />}
+          </div>
+        </div>
+      </div>
+      <dialog className="dash-manage" ref={dialog} aria-label="Manage account"
+        onClose={() => setManaging(false)}>
+        {managing && <div className="dash-manage-title"><h2>Manage account</h2>
+          <button onClick={() => dialog.current?.close()} aria-label="Close account details">✕</button>
+        </div>}
+        {controls}
+        {stats}
+      </dialog>
+    </article>
   );
 }

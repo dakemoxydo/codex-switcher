@@ -12,7 +12,7 @@ import type { useCodexClosePreference } from "../hooks/useCodexClosePreference";
 import type { useDesktopReopen } from "../hooks/useDesktopReopen";
 import { describeSides, describeSwitch, findActive, isTerminalSwitch, needsSignIn } from "../lib/providerSides";
 import { AccountCard } from "./AccountCard";
-import { AccountList, type AccountSort } from "./AccountList";
+import { AccountList, type DashboardRow, type ViewOptions, type AccountSort } from "./AccountList";
 import { CloseAppDialog } from "./CloseAppDialog";
 import { isTauriRuntime, pickCredentialFile, describeFileSource } from "../lib/platform";
 
@@ -53,9 +53,7 @@ export interface ProviderTabViewProps {
   };
   close: ReturnType<typeof useCodexClosePreference>;
   reopen: ReturnType<typeof useDesktopReopen>;
-  listControls: {
-    compact: boolean;
-    onLayoutChange: (compact: boolean) => void;
+  listControls: ViewOptions & {
     searchQuery: string | null;
     onSearchChange: (query: string) => void;
     sort: AccountSort;
@@ -386,13 +384,15 @@ export function ProviderTabView({
     }
   };
 
-  const renderCard = (account: ProviderAccountWithUsage) => {
+  const renderCard = (account: ProviderAccountWithUsage, dashboard?: DashboardRow) => {
     const isAuto =
       !!autoWarmup && (autoWarmup.isAllEnabled || autoWarmup.accountIds.includes(account.id));
     return (
       <AccountCard
         // A name being edited must not end up on the account shown next
         key={account.id}
+        deletePending={deleteConfirmId === account.id}
+        dashboard={dashboard}
         account={account}
         isCurrent={account === activeAccount}
         appName={meta.appName}

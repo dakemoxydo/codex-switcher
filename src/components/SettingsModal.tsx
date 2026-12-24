@@ -1,3 +1,4 @@
+import type { AccountLayout } from "./AccountList";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { KEEP_MINIMIZED_STORAGE_KEY, readKeepMinimized, type DesktopReopenPreference } from "../lib/desktopReopen";
 import type { CodexClosePreference } from "../lib/codexClosePreference";
@@ -78,8 +79,8 @@ interface SettingsModalProps {
   routingDiagnostics: React.ReactNode;
   light: boolean;
   onLightChange: (light: boolean) => void;
-  compact: boolean;
-  onLayoutChange: (compact: boolean) => void;
+  layout: AccountLayout;
+  onLayoutChange: (layout: AccountLayout) => void;
   allMasked: boolean;
   onMaskAll: () => void;
   /** Its settings are shown below the general ones. */
@@ -97,7 +98,7 @@ interface SettingsModalProps {
 
 export function SettingsModal({
   routingDiagnostics,
-  light, onLightChange, compact, onLayoutChange, allMasked, onMaskAll,
+  light, onLightChange, layout, onLayoutChange, allMasked, onMaskAll,
   tab,
   codex,
   claude,
@@ -223,7 +224,13 @@ export function SettingsModal({
             <label>Light theme<input type="checkbox" checked={light} onChange={(e) => onLightChange(e.target.checked)} /></label>
             <label>Hide account details<input type="checkbox" checked={allMasked} onChange={onMaskAll} /></label>
             {tab !== "antigravity" && (
-              <label>Compact list<input type="checkbox" checked={compact} onChange={(e) => onLayoutChange(e.target.checked)} /></label>
+              <label>Account layout
+                <select value={layout} onChange={(e) => onLayoutChange(e.target.value as AccountLayout)}>
+                  <option value="dashboard">Dashboard</option>
+                  <option value="grid">Grid</option>
+                  <option value="list">List</option>
+                </select>
+              </label>
             )}
             {desktop && tab === "codex" && routingDiagnostics}
           </div>

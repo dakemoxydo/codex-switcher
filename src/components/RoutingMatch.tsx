@@ -26,9 +26,9 @@ export function readResults() {
   return results;
 }
 
-export function RoutingMatch({ id }: { id: string }) {
+export function RoutingMatch({ id, hideEmpty }: { id: string; hideEmpty?: boolean }) {
   const result = useSyncExternalStore(subscribeResults, () => results[id]);
-  if (!result) return <small className="sw-match">Not checked</small>;
+  if (!result) return hideEmpty ? null : <small className="sw-match">Not checked</small>;
   const { match, requested, time } = result;
   const mismatch = match && match.model !== requested;
   const label = match?.model.replace(/^gpt-([\d.]+)-(\w)(\w*)$/, (_, version, first, rest) =>

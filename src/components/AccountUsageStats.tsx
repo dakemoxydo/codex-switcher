@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AccountDailyUsage,
@@ -8,6 +9,8 @@ import type {
 import { invokeBackend } from "../lib/platform";
 
 interface AccountUsageStatsProps {
+  chart?: HTMLDivElement | null;
+  onManage: () => void;
   accountId: string;
   enabled: boolean;
   open: boolean;
@@ -350,7 +353,93 @@ function InvocationRow({ invocation }: { invocation: AccountTopInvocation }) {
   );
 }
 
+function UsageChart({ stats, enabled, onManage }: {
+  stats: AccountUsageStatsInfo | null;
+  enabled: boolean;
+  onManage: () => void;
+}) {
+  const [days, setDays] = useState(7);
+  const [index, setIndex] = useState(7);
+  const history = useMemo(() => {
+    if (!stats?.available || !stats.daily.length) return null;
+    const daily = stats.daily;
+    const amounts = new Map(daily.map(d => [d.date, d.tokens]));
+    const total = sumDays(daily, days);
+    const previous = sumDays(daily, days * 2) - total;
+    const complete = Array.from({length: days * 2}, (_, i) => amounts.has(dayKey(i))).every(Boolean);
+    const change = complete && previous > 0 ? Math.round((total / previous - 1) * 100) : null;
+    // Eight daily samples including a boundary day, or eight consecutive buckets.
+    const bars = Array.from({ length: 8 }, (_, i) => {
+      const start = days === 7 ? i : Math.floor(i * days / 8);
+      const end = days === 7 ? i + 1 : Math.floor((i + 1) * days / 8);
+      const offset = (days === 7 ? 8 : days) - end;
+      const key = dayKey(offset);
+      const date = new Date(key + "T12:00:00");
+      let tokens = 0, prior = 0;
+      for (let j = 0; j < end - start; j++) {
+        tokens += amounts.get(dayKey(offset + j)) ?? 0;
+        prior += amounts.get(dayKey(offset + j + days)) ?? 0;
+      }
+      const label = shortDate(date);
+      const span = days === 7 ? label : formatDateLabel(dayKey(offset + end - start - 1)) + " – " + label;
+      const weekday = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][date.getDay()];
+      return { label, span, weekday, tokens, prior };
+    });
+    const max = Math.max(4, ...bars.flatMap(b => [b.tokens, b.prior]));
+    return { bars, max, total, change };
+  }, [stats, days]);
+  const { bars, max, total, change } = history ?? { bars: [], max: 1, total: 0, change: null };
+  const selected = bars[index];
+  const height = selected ? selected.tokens / max * 100 : 0;
+
+  return <>
+    <div className="dash-split">
+      <h2>Usage</h2>
+      <select aria-label="Usage period" value={days} onChange={e => setDays(Number(e.target.value))}>
+        <option value="7">7 days</option>
+        <option value="30">30 days</option>
+      </select>
+    </div>
+    {!history ? (
+      <div className="dash-empty">
+        <p>{!enabled ? "Token history is unavailable for API keys." : !stats ? "Waiting for usage data…" : stats.error || "No daily usage reported yet."}</p>
+        <button onClick={onManage}>Manage account</button>
+      </div>
+    ) : <>
+      <div className="dash-summary">
+        {change === null || !change ? `${formatTokens(total)} tokens used`
+          : `You used ${Math.abs(change)}% ${change < 0 ? "fewer" : "more"} tokens`}
+        <small>{change === null ? `in the last ${days} days` : change === 0 ? "about the same as last period" :
+          days === 7 ? "than last week." : "than the previous 30 days."}</small>
+      </div>
+      <div className="dash-graph" aria-label="Token usage compared with previous period">
+        {[0, 25, 50, 75, 100].map(tick => (
+          <span className="dash-tick" key={tick} style={{ bottom: tick + "%" }}>
+            <span>{formatTokens(Math.round(max * tick / 100))}</span>
+          </span>
+        ))}
+        {bars.map((bar, i) => (
+          <button key={i} className="dash-day" aria-pressed={i === index}
+            title={`${bar.span} · ${formatNumber(bar.tokens)} tokens · Previous period ${formatNumber(bar.prior)}`}
+            onPointerEnter={() => setIndex(i)} onClick={() => setIndex(i)} onFocus={() => setIndex(i)}>
+            <span className="dash-prior" style={{ height: bar.prior / max * 100 + "%" }} />
+            <span className="dash-fill" style={{ height: bar.tokens / max * 100 + "%" }}>
+              {i === index && <><i/><i/><i/></>}
+            </span>
+            <small>{days === 7 && bar.weekday}<em>{bar.label}</em></small>
+          </button>
+        ))}
+        <div className="dash-marker" style={{ left: (index + .5) * 12.5 + "%", bottom: height + "%", height: (100 - height) + "%" }}>
+          <div>{formatTokens(selected.tokens)}<small>{selected.label}</small></div>
+        </div>
+      </div>
+    </>}
+  </>;
+}
+
 export function AccountUsageStats({
+  chart,
+  onManage,
   accountId,
   enabled,
   open,
@@ -385,12 +474,15 @@ export function AccountUsageStats({
         accountId,
       });
       if (requestId !== requestSeq.current) return;
-      if (background && (!next.available || next.error)) return;
+      if (background && (!next.available || next.error)) {
+        setStats(previous => previous?.available ? previous : next);
+        return;
+      }
       setStats(next);
     } catch (err) {
-      if (background || requestId !== requestSeq.current) return;
+      if (requestId !== requestSeq.current) return;
       const next = emptyStats(accountId, err instanceof Error ? err.message : String(err));
-      setStats(next);
+      setStats(previous => background && previous?.available ? previous : next);
     } finally {
       if (background) {
         backgroundInFlight.current = false;
@@ -410,21 +502,26 @@ export function AccountUsageStats({
   }, [accountId]);
 
   useEffect(() => {
-    if (!enabled || !open || usageLoading || !usage || usage.error) return;
+    if (!enabled || (!open && !chart) || usageLoading || !usage || usage.error) return;
     if (usage === lastObservedUsage.current) return;
     lastObservedUsage.current = usage;
     void loadStats(true);
-  }, [enabled, loadStats, open, usage, usageLoading]);
+  }, [enabled, loadStats, chart, open, usage, usageLoading]);
 
-  if (!open) return null;
+  if (!open && !chart) return null;
 
   const currentStats = stats?.account_id === accountId ? stats : null;
+  const overview = chart && createPortal(
+    <UsageChart stats={currentStats ?? (usage?.error ? emptyStats(accountId, "Usage unavailable. Check account details.") : null)} enabled={enabled} onManage={onManage} />, chart
+  );
+  if (!open) return overview;
   const generatedAt = currentStats ? formatGeneratedAt(currentStats.generated_at) : "";
   const todayTokens = currentStats ? sumDays(currentStats.daily, 1) : null;
   const sevenDayTokens = currentStats ? sumDays(currentStats.daily, 7) : null;
   const thirtyDayTokens = currentStats ? sumDays(currentStats.daily, 30) : null;
 
   return (
+    <>{overview}
     <div className="sw-wide border-t border-gray-200 pt-3 dark:border-gray-800">
       <div>
         <div className="mb-3 flex items-center justify-between gap-3">
@@ -474,5 +571,6 @@ export function AccountUsageStats({
         )}
       </div>
     </div>
+    </>
   );
 }

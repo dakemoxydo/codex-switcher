@@ -9,7 +9,7 @@ interface UsageBarProps {
   isProvider?: boolean;
 }
 
-function formatResetTime(resetAt: number | null | undefined): string {
+export function formatResetTime(resetAt: number | null | undefined): string {
   if (!resetAt) return "";
   const now = Math.floor(Date.now() / 1000);
   const diff = resetAt - now;
@@ -77,7 +77,7 @@ function RateLimitBar({
   return (
     <div className="sw-meter space-y-1">
       <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400">
-        <span>
+        <span data-provider={explicitLabel || undefined} title={exactResetLabel}>
           {explicitLabel ?? (windowMinutes === 10080 ? "Weekly" : windowLabel ? `${windowLabel} limit` : label)}
           {resetLabel && (
             <small title={exactResetLabel} aria-description={exactResetLabel}>
