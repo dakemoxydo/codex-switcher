@@ -1,5 +1,6 @@
+import switcherLogo from "../assets/switcher.svg?no-inline";
+
 const paths = {
-  switcher: "M4 8h16l-5-5M20 16H4l5 5",
   plus: "M12 5v14M5 12h14",
   settings: "M10 2h4l1 3 3 1 2-.3 2 3.4-2 2v2l2 2-2 3.4-3-.4-2 1-1 3h-4l-1-3-2-1-3 .4-2-3.4 2-2v-2l-2-2L4 5.7l3 .3 2-1zM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
   chevron: "M9 5l7 7-7 7",
@@ -17,7 +18,15 @@ const paths = {
   trash: "M4 6h16M9 6V3h6v3m-9 0 1 15h10l1-15M10 10v7m4-7v7",
 };
 
-export function SwitcherIcon({ name }: { name: keyof typeof paths }) {
+export function SwitcherIcon({ name }: { name: keyof typeof paths | "switcher" }) {
+  if (name === "switcher") {
+    return (
+      <svg aria-hidden="true" viewBox="160 160 704 704">
+        <use href={switcherLogo + "#mark"} />
+      </svg>
+    );
+  }
+
   return (
     <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none"
       stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">

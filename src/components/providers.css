@@ -74,13 +74,22 @@
   flex: none;
   width: var(--mark-size);
   height: var(--mark-size);
-  border-radius: 28%;
-  background: linear-gradient(150deg, var(--accent), var(--brand, #0050f8));
-  color: white;
-  box-shadow: inset 0 1px 2px #ffffff57;
+  --card-top: #3b82f6;
+  --card-bottom: #10b981;
+  --arrow: var(--ink);
 }
 
-.switcher-mark svg { width: 70%; height: 70%; }
+[data-provider-theme="claude"] .switcher-mark {
+  --card-top: #d97757;
+  --card-bottom: #f29b51;
+}
+
+[data-provider-theme="antigravity"] .switcher-mark {
+  --card-top: #9064fa;
+  --card-bottom: #408bfa;
+}
+
+.switcher-mark svg { width: 100%; height: 100%; stroke: none; }
 
 [data-provider-theme] .provider-cycle {
   position: relative;
@@ -118,7 +127,6 @@
 .provider-cycle:hover > svg { opacity: 1; }
 .provider-cycle img { width: 100%; }
 .dark [data-provider-theme="codex"] .provider-cycle img { filter: invert(1); }
-[data-provider-theme="antigravity"] .provider-cycle img { padding: 2px; background: white; border-radius: 23%; }
 .provider-cycle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 /* The rotating square is clipped to the indicator's rim. */
