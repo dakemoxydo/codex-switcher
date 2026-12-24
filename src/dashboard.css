@@ -39,6 +39,22 @@
 }
 .sw-top { position:relative; height:48px; padding:0 0 8px; flex-wrap:nowrap; }
 .sw-top>div:first-child { flex-basis:auto; }
+@media (min-width:541px) {
+  /* Center the 38px selector in the full 30 + 48px header. */
+  .sw-top .provider-cycle { top:-10px; }
+  .sw-titlebar:has(button) > div:last-child { position:relative; top:6px; }
+  .sw-titlebar:has(button) + .sw-shell .sw-top > div:first-child {
+    position:relative;
+    top:-11px;
+    pointer-events:none;
+  }
+  /* Both rows share a 36px pitch and a 28px inset to the last icon center. */
+  .sw-titlebar:has(button) + .sw-shell .sw-tools {
+    position:absolute;
+    right:calc(11px - (100vw - 100%) / 2);
+    top:10px;
+  }
+}
 .sw-top h1 { font-size:23px; letter-spacing:-.9px; }
 .sw-tools>button,.sw-tools>div:not(.add-group)>button { color:var(--ink); }
 .sw-tools>button svg { width:20px; height:20px; }
