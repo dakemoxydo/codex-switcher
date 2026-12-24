@@ -1,9 +1,11 @@
+import { SwitcherIcon } from "./SwitcherIcon";
 import { Fragment, useMemo, type ReactNode } from "react";
 import type { UsageInfo } from "../types";
 
 export type AccountSort =
   | "deadline_asc"
   | "deadline_desc"
+  | "weekly_desc"
   | "remaining_desc"
   | "remaining_asc"
   | "subscription_asc"
@@ -33,6 +35,9 @@ interface AccountListProps<T extends ListedAccount> {
   onSortChange: (sort: AccountSort) => void;
   /** The accounts have an expiry date to sort by. */
   hasExpiry?: boolean;
+  compact: boolean;
+  onLayoutChange: (compact: boolean) => void;
+  onDiagnostics?: () => void;
   /**
    * Without a key of its own, the card of the active account stays in place and
    * shows the new account after a switch.
@@ -85,7 +90,17 @@ function sortAccounts<T extends ListedAccount>(accounts: T[], sort: AccountSort)
     return Math.max(0, 100 - usedPercent);
   };
 
+  const weeklyUsed = ({ usage }: T) => {
+    if (usage?.primary_window_minutes === 10080) return usage.primary_used_percent;
+    if (usage?.secondary_window_minutes === 10080) return usage.secondary_used_percent;
+    return null;
+  };
+
   return [...accounts].sort((a, b) => {
+    if (sort === "weekly_desc") {
+      const diff = compareOptionalNumber(weeklyUsed(a), weeklyUsed(b), "asc");
+      if (diff !== 0) return diff;
+    }
     if (
       sort === "subscription_asc" ||
       sort === "subscription_desc"
@@ -155,6 +170,9 @@ export function AccountList<T extends ListedAccount>({
   sort,
   onSortChange,
   hasExpiry = false,
+  compact,
+  onLayoutChange,
+  onDiagnostics,
   renderCard,
 }: AccountListProps<T>) {
   const normalizedQuery = searchQuery?.trim().toLowerCase() ?? "";
@@ -209,7 +227,50 @@ export function AccountList<T extends ListedAccount>({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="sw-accounts">
+      <div className="sw-heading">
+        <h2>Accounts</h2>
+        {normalizedQuery && <small>{visibleOtherAccounts.length + Number(isActiveVisible)} of {accounts.length}</small>}
+        <div className="sw-filters">
+          {onDiagnostics && (
+            <button type="button" onClick={onDiagnostics}>
+              <SwitcherIcon name="pulse" /> Diagnostics
+            </button>
+          )}
+          <select
+            id="other-accounts-sort"
+            value={shownSort}
+            onChange={(e) =>
+              onSortChange(e.target.value as AccountSort)
+            }
+            aria-label="Sort other accounts"
+          >
+            <option value="deadline_asc">Reset soonest</option>
+            <option value="deadline_desc">Reset latest</option>
+            <option value="remaining_desc">
+              Most left
+            </option>
+            <option value="remaining_asc">
+              Least left
+            </option>
+            <option value="weekly_desc">Weekly left ↓</option>
+            {hasExpiry && (
+              <>
+                <option value="subscription_asc">
+                  Expires first
+                </option>
+                <option value="subscription_desc">
+                  Expires last
+                </option>
+              </>
+            )}
+          </select>
+          <div className="sw-segment" role="group" aria-label="Account layout">
+            <button title="Grid" aria-pressed={!compact} onClick={() => onLayoutChange(false)}><SwitcherIcon name="grid" /></button>
+            <button title="List" aria-pressed={compact} onClick={() => onLayoutChange(true)}><SwitcherIcon name="list" /></button>
+          </div>
+        </div>
+      </div>
       {normalizedQuery && !isActiveVisible && visibleOtherAccounts.length === 0 && (
         <div className="rounded-2xl border border-dashed border-gray-300 px-6 py-12 text-center dark:border-gray-700">
           <h2 className="text-base font-semibold text-gray-900 dark:text-gray-100">
@@ -222,7 +283,7 @@ export function AccountList<T extends ListedAccount>({
       )}
 
       {searchQuery !== null && (
-        <div className="relative w-full">
+        <div className="relative w-full mb-4">
           <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-gray-400 dark:text-gray-500">
             <svg
               className="h-4 w-4"
@@ -267,78 +328,12 @@ export function AccountList<T extends ListedAccount>({
         </div>
       )}
 
-      {isActiveVisible && (
-        <section>
-          <h2 className="text-sm font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-4">
-            Active Account
-          </h2>
-          {renderCard(activeAccount)}
-        </section>
-      )}
-
-      {visibleOtherAccounts.length > 0 && (
-        <section>
-          <div className="flex items-center justify-between gap-3 mb-4">
-            <h2 className="text-sm font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-              Other Accounts ({
-                normalizedQuery
-                  ? `${visibleOtherAccounts.length} of ${otherAccounts.length}`
-                  : otherAccounts.length
-              })
-            </h2>
-            <div className="flex items-center gap-2">
-              <label htmlFor="other-accounts-sort" className="text-xs text-gray-500 dark:text-gray-400">
-                Sort
-              </label>
-              <div className="relative">
-                <select
-                  id="other-accounts-sort"
-                  value={shownSort}
-                  onChange={(e) =>
-                    onSortChange(e.target.value as AccountSort)
-                  }
-                  className="appearance-none font-sans text-xs sm:text-sm font-medium pl-3 pr-9 py-2 rounded-xl border border-gray-300 dark:border-gray-700 bg-gradient-to-b from-white to-gray-50 dark:from-gray-900 dark:to-gray-800 text-gray-700 dark:text-gray-200 shadow-sm hover:border-gray-400 dark:hover:border-gray-600 hover:shadow focus:outline-none focus:ring-2 focus:ring-gray-300 dark:focus:ring-gray-600 focus:border-gray-400 dark:focus:border-gray-600 transition-all"
-                >
-                  <option value="deadline_asc">Reset: earliest to latest</option>
-                  <option value="deadline_desc">Reset: latest to earliest</option>
-                  <option value="remaining_desc">
-                    % remaining: highest to lowest
-                  </option>
-                  <option value="remaining_asc">
-                    % remaining: lowest to highest
-                  </option>
-                  {hasExpiry && (
-                    <>
-                      <option value="subscription_asc">
-                        Expiry: earliest to latest
-                      </option>
-                      <option value="subscription_desc">
-                        Expiry: latest to earliest
-                      </option>
-                    </>
-                  )}
-                </select>
-                <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-gray-500 dark:text-gray-400">
-                  <svg
-                    className="h-4 w-4"
-                    viewBox="0 0 20 20"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  >
-                    <path d="M6 8l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </span>
-              </div>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {visibleOtherAccounts.map((account) => (
-              <Fragment key={account.id}>{renderCard(account)}</Fragment>
-            ))}
-          </div>
-        </section>
-      )}
+      <div className={compact ? "sw-list" : "sw-grid"}>
+        {isActiveVisible && renderCard(activeAccount)}
+        {visibleOtherAccounts.map((account) => (
+          <Fragment key={account.id}>{renderCard(account)}</Fragment>
+        ))}
+      </div>
     </div>
   );
 }

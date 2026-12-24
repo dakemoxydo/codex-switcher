@@ -54,6 +54,8 @@ export interface ProviderTabViewProps {
   close: ReturnType<typeof useCodexClosePreference>;
   reopen: ReturnType<typeof useDesktopReopen>;
   listControls: {
+    compact: boolean;
+    onLayoutChange: (compact: boolean) => void;
     searchQuery: string | null;
     onSearchChange: (query: string) => void;
     sort: AccountSort;

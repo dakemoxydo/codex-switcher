@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type { UsageInfo } from "../types";
 import { formatProviderUsageError, formatUsageError } from "../lib/usageError";
 
@@ -64,31 +65,33 @@ function RateLimitBar({
   // Color based on remaining (green = plenty left, red = almost none left)
   const colorClass =
     remainingPercent <= 10
-      ? "bg-red-500"
+      ? "sw-critical"
       : remainingPercent <= 30
-        ? "bg-amber-500"
-        : "bg-emerald-500";
+        ? "sw-low"
+        : "sw-normal";
 
   const windowLabel = formatWindowDuration(windowMinutes);
   const resetLabel = formatResetTime(resetsAt);
   const exactResetLabel = formatExactResetTime(resetsAt);
 
   return (
-    <div className="space-y-1">
+    <div className="sw-meter space-y-1">
       <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400">
-        <span>{explicitLabel ?? (windowLabel ? `${windowLabel} limit` : label)}</span>
         <span>
-          {remainingPercent.toFixed(0)}% left
-          {resetLabel && ` • resets ${resetLabel}`}
-          {resetLabel && exactResetLabel && ` (${exactResetLabel})`}
+          {explicitLabel ?? (windowMinutes === 10080 ? "Weekly" : windowLabel ? `${windowLabel} limit` : label)}
+          {resetLabel && (
+            <small title={exactResetLabel} aria-description={exactResetLabel}>
+              {resetLabel === "now" ? " Resets now" : ` Resets in ${resetLabel}`}
+            </small>
+          )}
         </span>
+        <b>{remainingPercent.toFixed(0)}% left</b>
       </div>
-      <div className="h-1.5 bg-gray-100 dark:bg-gray-800 rounded-full overflow-hidden">
-        <div
-          className={`h-full transition-all duration-300 ${colorClass}`}
-          style={{ width: `${Math.min(remainingPercent, 100)}%` }}
-        ></div>
-      </div>
+      <div
+        aria-hidden="true"
+        className={`sw-track ${colorClass}`}
+        style={{ "--remaining": `${Math.min(remainingPercent, 100)}%` } as CSSProperties}
+      />
     </div>
   );
 }
@@ -144,7 +147,7 @@ export function UsageBar({
   }
 
   return (
-    <div className="space-y-2">
+    <div className="sw-meters space-y-2">
       {multiWindows ? (
         multiWindows.map((win) => (
           <RateLimitBar

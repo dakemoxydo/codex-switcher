@@ -425,7 +425,7 @@ export function AccountUsageStats({
   const thirtyDayTokens = currentStats ? sumDays(currentStats.daily, 30) : null;
 
   return (
-    <div className="mt-4 border-t border-gray-200 pt-3 dark:border-gray-800">
+    <div className="sw-wide border-t border-gray-200 pt-3 dark:border-gray-800">
       <div>
         <div className="mb-3 flex items-center justify-between gap-3">
           <p className="truncate text-[11px] text-gray-500 dark:text-gray-400">

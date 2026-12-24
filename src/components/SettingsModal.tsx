@@ -76,6 +76,12 @@ function CloseSettings({ appName, choices, savePreference, reopenHint, canFollow
 
 interface SettingsModalProps {
   routingDiagnostics: React.ReactNode;
+  light: boolean;
+  onLightChange: (light: boolean) => void;
+  compact: boolean;
+  onLayoutChange: (compact: boolean) => void;
+  allMasked: boolean;
+  onMaskAll: () => void;
   /** Its settings are shown below the general ones. */
   tab: ProviderTab;
   codex: CloseChoices;
@@ -91,6 +97,7 @@ interface SettingsModalProps {
 
 export function SettingsModal({
   routingDiagnostics,
+  light, onLightChange, compact, onLayoutChange, allMasked, onMaskAll,
   tab,
   codex,
   claude,
@@ -206,11 +213,20 @@ export function SettingsModal({
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-      <div role="dialog" aria-modal="true" aria-labelledby="settings-title" className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-2xl w-full max-w-md mx-4 shadow-xl">
+      <div role="dialog" aria-modal="true" aria-labelledby="settings-title" className="sw-settings bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-2xl w-full max-w-lg mx-4 shadow-xl">
         <div className="p-5 border-b border-gray-100 dark:border-gray-800">
           <h2 id="settings-title" className="text-lg font-semibold text-gray-900 dark:text-gray-100">Settings</h2>
         </div>
         <div className="p-5 space-y-3 max-h-[65vh] overflow-y-auto">
+          <SectionHeading>Appearance</SectionHeading>
+          <div className="sw-options">
+            <label>Light theme<input type="checkbox" checked={light} onChange={(e) => onLightChange(e.target.checked)} /></label>
+            <label>Hide account details<input type="checkbox" checked={allMasked} onChange={onMaskAll} /></label>
+            {tab !== "antigravity" && (
+              <label>Compact list<input type="checkbox" checked={compact} onChange={(e) => onLayoutChange(e.target.checked)} /></label>
+            )}
+            {desktop && tab === "codex" && routingDiagnostics}
+          </div>
           {desktop && (
             <>
               <SectionHeading>General Settings</SectionHeading>
@@ -326,7 +342,6 @@ export function SettingsModal({
           {tab === "codex" && (
             <>
               <SectionHeading>Codex Settings</SectionHeading>
-              {desktop && routingDiagnostics}
               <CloseSettings
                 appName="Codex"
                 choices={codex}
