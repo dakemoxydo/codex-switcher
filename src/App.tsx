@@ -9,6 +9,7 @@ import { useProviderTimedWarmup } from "./hooks/useProviderTimedWarmup";
 import { useDesktopReopen } from "./hooks/useDesktopReopen";
 import { useCodexClosePreference } from "./hooks/useCodexClosePreference";
 import { SessionRecoveryPanel } from "./components/SessionRecoveryPanel";
+import { useRoutingDiagnostics } from "./components/RoutingDiagnostics";
 import { SettingsModal } from "./components/SettingsModal";
 import { readsQuotaAlone } from "./lib/antigravity";
 import { selectTrayTab } from "./lib/trayTitle";
@@ -304,6 +305,7 @@ function App() {
   );
   const [timedWarmupRunning, setTimedWarmupRunning] = useState(false);
   const [maskedAccounts, setMaskedAccounts] = useState<Set<string>>(new Set());
+  const routingDiagnostics = useRoutingDiagnostics(accounts, maskedAccounts);
   const listedCount = (activeExternalProvider ? providerState.accounts : accounts).length;
   const isAccountSearchEnabled = !isAntigravity && listedCount >= ACCOUNT_SEARCH_THRESHOLD;
   const [listStates, setListStates] = useState<Record<ProviderTab, ListState>>({
@@ -2177,6 +2179,7 @@ function App() {
 
       {isSettingsOpen && (
         <SettingsModal
+          routingDiagnostics={routingDiagnostics}
           tab={activeProvider}
           codex={{ close: codexClose, reopen: desktopReopen }}
           claude={{ close: claudeClose, reopen: claudeReopen }}

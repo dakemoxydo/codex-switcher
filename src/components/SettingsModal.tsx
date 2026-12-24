@@ -75,6 +75,7 @@ function CloseSettings({ appName, choices, savePreference, reopenHint, canFollow
 }
 
 interface SettingsModalProps {
+  routingDiagnostics: React.ReactNode;
   /** Its settings are shown below the general ones. */
   tab: ProviderTab;
   codex: CloseChoices;
@@ -89,6 +90,7 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({
+  routingDiagnostics,
   tab,
   codex,
   claude,
@@ -324,6 +326,7 @@ export function SettingsModal({
           {tab === "codex" && (
             <>
               <SectionHeading>Codex Settings</SectionHeading>
+              {desktop && routingDiagnostics}
               <CloseSettings
                 appName="Codex"
                 choices={codex}
