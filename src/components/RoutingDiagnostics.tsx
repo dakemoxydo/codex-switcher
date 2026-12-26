@@ -7,7 +7,7 @@ import { saveResults, readResults, subscribeResults } from "./RoutingMatch";
 type Stage = { percent: number; stage: string };
 type Progress = Stage & { id: string; index: number; total: number };
 
-import { budget, checks, errors, models, modes, outcome, percent, plan, type Mode, type Check, type RoutingResult, type Report } from "../lib/modelVerification";
+import { budget, checks, errors, models, outcome, percent, plan, type Check, type RoutingResult, type Report } from "../lib/modelVerification";
 import "./verification.css";
 
 const SettingsModal = lazy(() => import("./SettingsModal").then(m => ({ default: m.SettingsModal })));
@@ -53,10 +53,9 @@ export function SettingsWithDiagnostics({ open, diagnosticsOpen, onDiagnosticsCh
     }
   }
 
-  const [mode, setMode] = useState<Mode>("Standard");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [storageError, setStorageError] = useState(false);
-  const tasks = plan(model, mode);
+  const tasks = plan(model);
   const cost = budget(tasks);
 
   async function run(single?: AccountInfo, retry?: Check) {
@@ -109,7 +108,7 @@ export function SettingsWithDiagnostics({ open, diagnosticsOpen, onDiagnosticsCh
           done += checks[part][1];
         }
         for (const part of selected) reports[part] ??= { error: "skipped" };
-        const result = { time: Date.now(), mode, requested: model, reports };
+        const result = { time: Date.now(), requested: model, reports };
         const saved = saveResults({ ...readResults(), [account.id]: [result, ...previous.slice(0, 4)] });
         if (!saved) setStorageError(true);
         completed++;
@@ -158,15 +157,9 @@ export function SettingsWithDiagnostics({ open, diagnosticsOpen, onDiagnosticsCh
                 onChange={event => { setModel(event.target.value); setSummary(""); }}>
                 {Object.entries(models).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
               </select>
-              <div role="group" aria-label="Verification mode" className="verify-modes">
-                {modes.map(m => <button key={m} disabled={!!progress} aria-pressed={mode === m}
-                  onClick={() => { setMode(m); setSummary(""); }}>{m}</button>)}
-              </div>
             </div>
             <p>{tasks.map(task => checks[task][0]).join(" · ")}</p>
-            <p className="verify-note">{mode === "Quick"
-              ? tasks[0] === "audio" ? "Checks sound recognition only. This cannot identify the model." : "One sample gives a ranking without a confidence score."
-              : "Scores estimate similarity to reference models. They cannot prove which model answered."}</p>
+            <p className="verify-note">Scores estimate similarity to reference models. They cannot prove which model answered.</p>
             <div className="verify-row">
               <div className="verify-note">
                 <strong>Uses subscription quota</strong>
@@ -198,7 +191,7 @@ export function SettingsWithDiagnostics({ open, diagnosticsOpen, onDiagnosticsCh
               const { id, name } = account;
               const rows = results[id] ?? [];
               const latest = rows[0];
-              const compatible = latest?.requested === model && latest.mode === mode;
+              const compatible = latest?.requested === model && (!latest.mode || latest.mode === "Standard");
               const status = latest && outcome(latest);
               const label = masked.has(id) ? `Account ${index + 1}` : name;
               const visible = expanded === id;
@@ -231,7 +224,7 @@ export function SettingsWithDiagnostics({ open, diagnosticsOpen, onDiagnosticsCh
 }
 
 function stamp(row: RoutingResult) {
-  return `${row.requested} · ${row.mode} · ${new Date(row.time).toLocaleString("en-US")}`;
+  return `${row.requested} · ${new Date(row.time).toLocaleString("en-US")}`;
 }
 function Details({ result, retry }: { result: RoutingResult; retry?: (part: Check) => void }) {
   return <>{plan(result.requested, result.mode).map(part => {

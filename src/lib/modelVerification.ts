@@ -1,5 +1,3 @@
-export const modes = ["Quick", "Standard", "Deep"] as const;
-export type Mode = typeof modes[number];
 export const models = {
   "gpt-6.3-astra": "GPT-6.3 Astra",
   "gpt-6.2-sol": "GPT-6.2 Sol",
@@ -28,12 +26,13 @@ export type Report = {
 };
 export type RoutingResult = {
   time: number;
-  mode: Mode;
+  // Older history entries retain the checks that actually ran.
+  mode?: "Quick" | "Standard" | "Deep";
   requested: string;
   reports: Partial<Record<Check, Report>>;
 };
 
-export function plan(model: string, mode: Mode): Check[] {
+export function plan(model: string, mode?: RoutingResult["mode"]): Check[] {
   const audio = model === "gpt-6.3-astra";
   if (mode === "Quick") return [audio ? "audio" : "sample"];
   const list: Check[] = audio ? ["fingerprint", "audio"] : ["fingerprint"];

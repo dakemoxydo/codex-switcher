@@ -7,7 +7,7 @@
 .sw-diagnostics .sw-dialog-title { flex:none; border-color:var(--line); }
 .verify-controls { padding:16px 20px 12px; display:grid; gap:10px; flex:none; }
 .verify-row { display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0; }
-.verify-controls select,.verify-modes {
+.verify-controls select {
   border-radius:12px;
   background:var(--face);
   border:1px solid var(--line);
@@ -16,13 +16,6 @@
   font-weight:600;
 }
 .verify-controls select { padding:0 12px; flex:1; min-width:0; }
-.verify-modes { display:flex; gap:2px; padding:3px; }
-.verify-modes button { border-radius:9px; padding:0 13px; color:var(--muted); }
-.verify-modes button[aria-pressed=true] {
-  background:var(--panel);
-  color:var(--ink);
-  box-shadow:0 1px 5px #0002,inset 0 0 0 1px var(--line);
-}
 .verify-note,.verify-progress,.verify-check details,.verify-account summary { color:var(--muted); font-size:12px; }
 .verify-note strong { color:var(--warn); font-weight:600; }
 .verify-controls .sw-primary { min-width:150px; justify-content:center; flex:none; }
@@ -48,14 +41,12 @@
 .verify-check strong { font-size:13px; }
 @media(prefers-reduced-motion:no-preference) {
   .verify-progress progress::-webkit-progress-value { transition:width .18s ease-out; }
-  .verify-modes button { transition:background-color .16s,color .16s; }
   .verify-account section { animation:dash-enter .16s var(--ease); }
 }
 @media(max-height:570px),(max-width:510px) {
   .switcher .sw-diagnostics[open] { overflow-y:auto; display:block; }
   .sw-diagnostics .verify-list { overflow:visible; }
   .verify-controls > .verify-row { flex-wrap:wrap; }
-  .verify-modes { flex:1; justify-content:space-evenly; }
   .verify-controls select { min-width:135px; }
   .verify-controls .sw-primary { min-width:120px; }
 }

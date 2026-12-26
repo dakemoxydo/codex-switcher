@@ -105,16 +105,9 @@ models. A match is an estimate and cannot confirm which model served a request.
 Checks use subscription quota. API keys are skipped. The limits below apply
 per ChatGPT account. Stopping a check cannot undo requests already sent.
 
-| Mode | Astra 6.3 | Sol 6.2 and Luna |
-| --- | --- | --- |
-| Quick | 1 audio request | 1 sample, ranking only |
-| Standard (default) | 3 samples and 1 audio request | 3 samples |
-| Deep | Up to 19 requests | Up to 18 requests |
-
-Deep repeats the fingerprint and adds 12 tokenizer requests, including two
-baselines. The tokenizer check compares input counts against o200k, which
-several models share. The audio check asks for the number of beeps in three
-random groups. Neither check establishes model identity.
+Each check uses three samples. GPT-6.3 Astra also gets one audio request
+to count beeps in three random groups, for a total of up to four requests.
+Audio recognition alone cannot establish model identity.
 
 Expand an account to see up to three candidates, response metadata and errors.
 Retry runs just the selected test and keeps the other results. The last five
@@ -123,7 +116,6 @@ Use **Clear history** to remove them.
 
 The desktop app needs Node.js 22 or later on its PATH and a separate local
 installation of [Dubias](https://github.com/Ikaleio/dubias) for fingerprinting.
-Quick audio checks do not require Dubias.
 Run the following command in PowerShell (Windows) or a terminal (macOS or Linux).
 
 ```sh

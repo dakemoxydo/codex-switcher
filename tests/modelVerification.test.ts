@@ -1,20 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { budget, checks, modes, outcome, plan, type Report, type RoutingResult } from "../src/lib/modelVerification.ts";
+import { budget, checks, outcome, plan, type Report, type RoutingResult } from "../src/lib/modelVerification.ts";
 
 const astra = "gpt-6.3-astra";
 const luna = "gpt-5.6-luna";
 const rank = (probability: number | null, model = astra): Report => ({ ranking: [{ model, probability }] });
 function status(reports: RoutingResult["reports"]) {
-  return outcome({ requested: astra, time: 0, mode: "Standard", reports });
+  return outcome({ requested: astra, time: 0, reports });
 }
 
-test("request budgets match each plan and audio is exclusive to Astra", () => {
-  assert.deepEqual(modes.map(mode => budget(plan(astra, mode))), [1, 4, 19]);
+test("checks use three samples and only Astra receives an audio request", () => {
+  assert.deepEqual(plan(astra), ["fingerprint", "audio"]);
+  assert.equal(budget(plan(astra)), 4);
   for (const model of ["gpt-6.2-sol", luna, "gpt-6-luna"]) {
-    assert.deepEqual(modes.map(mode => budget(plan(model, mode))), [1, 3, 18]);
-    assert.ok(modes.every(mode => !plan(model, mode).includes("audio")));
+    assert.deepEqual(plan(model), ["fingerprint"]);
+    assert.equal(budget(plan(model)), 3);
   }
+});
+test("past checks retain their original reports", () => {
+  assert.deepEqual(plan(astra, "Quick"), ["audio"]);
+  assert.equal(budget(plan(astra, "Deep")), 19);
   assert.equal(checks.tokenizer[1], 12);
 });
 test("scores below 99 percent are retained without implying a verified identity", () => {
