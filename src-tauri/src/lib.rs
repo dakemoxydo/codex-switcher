@@ -86,6 +86,9 @@ pub fn run() {
             commands::set_tray_title,
             commands::select_tray_tab,
             commands::open_codex_app,
+            commands::lifecycle::begin_codex_transition,
+            commands::lifecycle::end_codex_transition,
+            commands::switch_during_transition,
             commands::get_codex_reopen_info,
             commands::reopen_closed_codex_desktop,
             // Account management
@@ -123,6 +126,7 @@ pub fn run() {
             check_codex_processes,
             kill_codex_processes,
             prepare_codex_session_recovery,
+            commands::stop_codex_session_recovery,
             cancel_codex_session_recovery,
             resume_codex_session_recovery,
             open_codex_recovery_conversation,

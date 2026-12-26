@@ -28,7 +28,10 @@ export function SessionRecoveryPanel({ state, onDismiss }: {
     <section aria-label="Conversation recovery">
       <div className="status-heading">
         <h2>Conversation recovery</h2>
-        {state.status !== "running" && (
+        {state.status === "running" ? (
+          <button onClick={() => void invokeBackend("stop_codex_session_recovery")
+            .catch(error => setOpenError(String(error)))}>Stop recovery</button>
+        ) : (
           <button onClick={onDismiss} aria-label="Dismiss recovery report">Dismiss</button>
         )}
       </div>

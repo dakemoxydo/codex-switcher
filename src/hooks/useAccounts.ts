@@ -286,13 +286,15 @@ export function useAccounts() {
   }, []);
 
   const switchAccount = useCallback(
-    async (accountId: string, expectedActiveId?: string) => {
-      try {
-        await invokeBackend(expectedActiveId ? "switch_account_if_current" : "switch_account", { accountId, ...(expectedActiveId ? { expectedActiveId } : {}) });
-        await loadAccounts(true); // Preserve usage data
-      } catch (err) {
-        throw err;
+    async (accountId: string, expectedActiveId?: string, operationId?: string) => {
+      const command = operationId ? "switch_during_transition"
+        : expectedActiveId ? "switch_account_if_current" : "switch_account";
+      const warning = await invokeBackend<string | null>(command, { accountId, expectedActiveId, operationId });
+      const updated = await loadAccounts(true);
+      if (!updated.some(account => account.id === accountId && account.is_active)) {
+        return [warning, "Account switched, but the account list could not be verified. Refresh it before switching again."].filter(Boolean).join(" ");
       }
+      return warning;
     },
     [loadAccounts]
   );

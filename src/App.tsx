@@ -554,12 +554,15 @@ function Workspace({ initial }: { initial?: FirstLaunchChoice }) {
     });
   };
 
+  const processRevision = useRef(0);
   const checkProcesses = useCallback(async () => {
+    const revision = ++processRevision.current;
     try {
       const info = await invokeBackend<CodexProcessInfo>("check_codex_processes");
-      setProcessInfo((prev) => keepProcessInfo(prev, info));
+      if (revision === processRevision.current) setProcessInfo((prev) => keepProcessInfo(prev, info));
       return info;
     } catch (err) {
+      if (revision === processRevision.current) setProcessInfo(null);
       console.error("Failed to check processes:", err);
       return null;
     }
@@ -633,7 +636,7 @@ function Workspace({ initial }: { initial?: FirstLaunchChoice }) {
   }, [themeMode]);
 
   const handleSwitch = async (accountId: string) => {
-    if (autoSwitcher.switching.current || forceCloseInFlightRef.current) return;
+    if (isOpeningCodex || switchingId || autoSwitcher.switching.current || forceCloseInFlightRef.current) return;
     autoSwitcher.cancelCheck();
     try {
       setSwitchingId(accountId);
@@ -648,7 +651,8 @@ function Workspace({ initial }: { initial?: FirstLaunchChoice }) {
         return;
       }
 
-      await switchAccount(accountId);
+      const warning = await switchAccount(accountId);
+      if (warning) showWarmupToast(warning, true);
     } catch (err) {
       console.error("Failed to switch account:", err);
       const latestProcessInfo = await checkProcesses();
@@ -767,6 +771,7 @@ function Workspace({ initial }: { initial?: FirstLaunchChoice }) {
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
+    let unlistenSwitchWarning: (() => void) | undefined;
     let unlistenAutoWarmup: (() => void) | undefined;
     let unlistenCloseBehavior: (() => void) | undefined;
 
@@ -804,9 +809,9 @@ function Workspace({ initial }: { initial?: FirstLaunchChoice }) {
           if (accountId && latestProcessInfo?.can_switch) {
             try {
               setSwitchingId(accountId);
-              await switchAccount(accountId);
+              const warning = await switchAccount(accountId);
               setPendingSwitchAccountId(null);
-              showWarmupToast("Switched account from tray.");
+              showWarmupToast(warning || "Switched account from tray.", !!warning);
             } catch (err) {
               console.error("Failed to retry tray account switch:", err);
               showWarmupToast(`Switch failed: ${formatWarmupError(err)}`, true);
@@ -822,6 +827,9 @@ function Workspace({ initial }: { initial?: FirstLaunchChoice }) {
           );
         }
       );
+      unlistenSwitchWarning = await listen<string>("codex-switch-warning", ({ payload }) => {
+        showWarmupToast(payload, true);
+      });
       unlistenAutoWarmup = await listen<boolean>(
         AUTO_WARMUP_ALL_CHANGED_EVENT,
         ({ payload }) => {
@@ -845,6 +853,7 @@ function Workspace({ initial }: { initial?: FirstLaunchChoice }) {
 
     return () => {
       unlisten?.();
+      unlistenSwitchWarning?.();
       unlistenAutoWarmup?.();
       unlistenCloseBehavior?.();
     };
@@ -878,16 +887,41 @@ function Workspace({ initial }: { initial?: FirstLaunchChoice }) {
     }
   };
 
+  const retryDesktop = useRef<{ token: string; accountId: string; until: number } | null>(null);
+  const rememberReopenFailure = (token: string, accountId: string) => {
+    // Only a deliberate Open may retry. Never replay Goal preparation.
+    retryDesktop.current = { token, accountId, until: Date.now() + 120_000 };
+  };
+
+  const endTransition = async (operationId?: string) => {
+    if (!operationId) return;
+    try {
+      await invokeBackend("end_codex_transition", { operationId });
+    } catch (error) {
+      showWarmupToast("Could not release Codex operation. " + formatWarmupError(error), true);
+    }
+  };
+
   const handleForceCloseConfirm = async () => {
-    if (forceCloseInFlightRef.current || desktopReopen.checking) return;
+    if (isOpeningCodex || forceCloseInFlightRef.current || desktopReopen.checking) return;
     forceCloseInFlightRef.current = true;
     const accountId = pendingSwitchAccountId;
     const shouldReopen = desktopReopen.available && desktopReopen.reopen;
     let preparedRecoveryCount = 0;
     let reopened = false;
     let closeStarted = false;
+    let operationId: string | undefined;
+    let sourceId: string | undefined;
+    let fallbackToken: string | null = null;
+    let warning: string | null = null;
     setIsCompletingForceClose(true);
     try {
+      if (isTauriRuntime()) {
+        if (accountId) {
+          sourceId = (await invokeBackend<AccountInfo | null>("get_live_active_account_info").catch(() => null))?.id;
+        }
+        operationId = await invokeBackend<string>("begin_codex_transition", { accountId, expectedActiveId: sourceId });
+      }
       if (accountId && autoResumeSessions && shouldReopen) {
         preparedRecoveryCount = await invokeBackend<number>("prepare_codex_session_recovery");
       }
@@ -901,8 +935,9 @@ function Workspace({ initial }: { initial?: FirstLaunchChoice }) {
       } catch (err) {
         showWarmupToast(`Could not save close preference: ${formatWarmupError(err)}`, true);
       }
+      retryDesktop.current = null;
       closeStarted = true;
-      const result = await closeCodexProcesses(shouldReopen, codexClose.forceClose);
+      const result = await closeCodexProcesses(shouldReopen, codexClose.forceClose, false, operationId);
       if (!result?.processInfo?.can_switch) {
         if (preparedRecoveryCount > 0) {
           await invokeBackend("cancel_codex_session_recovery").catch(() => undefined);
@@ -910,27 +945,31 @@ function Workspace({ initial }: { initial?: FirstLaunchChoice }) {
         return;
       }
 
+      fallbackToken = shouldReopen && accountId ? result.reopenToken : null;
       await finishForceClose(
         { canSwitch: true, reopenToken: result.reopenToken },
         accountId ? async () => {
           setSwitchingId(accountId);
-          await switchAccount(accountId);
+          warning = await switchAccount(accountId, sourceId, operationId);
+          fallbackToken = null;
           showWarmupToast(`Switched account after ${codexClose.forceClose ? "force closing" : "closing"} Codex.`);
         } : null,
         async (token) => {
           try {
             await invokeBackend("reopen_closed_codex_desktop", {
-              ...desktopReopenArgs(token),
+              ...desktopReopenArgs(token), expectedAccountId: accountId, operationId,
               recoverGoals: preparedRecoveryCount > 0,
-              expectedAccountId: accountId,
             });
             reopened = true;
             showWarmupToast(accountId ? "Account switched. Codex desktop reopened." : "Codex desktop reopened.");
           } catch (err) {
+            if (accountId) rememberReopenFailure(token, accountId);
             showWarmupToast(`Codex closed${accountId ? " and account switched" : ""}, but reopening failed: ${formatWarmupError(err)}`, true);
           }
         },
       );
+      setSwitchingId(null);
+      setIsCompletingForceClose(false);
       const recoveryCount = preparedRecoveryCount;
       preparedRecoveryCount = 0;
       await finishSessionRecovery({
@@ -952,10 +991,19 @@ function Workspace({ initial }: { initial?: FirstLaunchChoice }) {
       // The target is cleared below, so an open dialog would only close Codex.
       setForceCloseConfirmOpen(false);
       console.error("Failed to close Codex and switch account:", err);
+      if (fallbackToken && sourceId) {
+        const outcome = await invokeBackend("reopen_closed_codex_desktop", {
+          ...desktopReopenArgs(fallbackToken), expectedAccountId: sourceId, operationId,
+        }).then(() => "Reopened the original account.", e => "Reopen failed. " + formatWarmupError(e));
+        showWarmupToast("Switch failed. " + formatWarmupError(err) + " " + outcome, true);
+        return;
+      }
       showWarmupToast(closeStarted
         ? `Switch failed after closing Codex: ${formatWarmupError(err)}`
-        : `Could not check running conversations, so Codex was left open and the account was not switched: ${formatWarmupError(err)}`, true);
+        : `Codex was left open. Preparation failed: ${formatWarmupError(err)}`, true);
     } finally {
+      await endTransition(operationId);
+      if (warning) showWarmupToast(warning, true);
       setPendingSwitchAccountId(null);
       setSwitchingId(null);
       setIsCompletingForceClose(false);
@@ -966,30 +1014,41 @@ function Workspace({ initial }: { initial?: FirstLaunchChoice }) {
 
   const autoSwitcher = useQuotaAutoSwitch({
     enabled: autoSwitchEnabled,
-    blocked: () => forceCloseInFlightRef.current || switchingId !== null || forceCloseConfirmOpen || replay || isSettingsOpen || diagnosticsOpen || !!document.querySelector(".dash-manage[open]") || isAddModalOpen || reloginAccount !== null || loading,
+    blocked: () => isOpeningCodex || forceCloseInFlightRef.current || switchingId !== null || forceCloseConfirmOpen || replay || isSettingsOpen || diagnosticsOpen || !!document.querySelector(".dash-manage[open]") || isAddModalOpen || reloginAccount !== null || loading,
     switchAccount: async (target, sourceId, reopen) => {
       if (reopen) {
         if (forceCloseInFlightRef.current) throw new Error("Another close or switch is in progress");
         forceCloseInFlightRef.current = true;
         setIsCompletingForceClose(true);
+        let operationId: string | undefined;
+        let warning: string | null = null;
         try {
+          operationId = await invokeBackend<string>("begin_codex_transition", { accountId: target.id, expectedActiveId: sourceId });
+          retryDesktop.current = null;
           await runAutomaticDesktopSwitch({
             accountId: target.id,
             sourceId,
             forceClose: codexClose.preference === "force",
             autoResumeSessions,
             isAutoSwitchEnabled: () => autoSwitchEnabledRef.current,
-            invoke: invokeBackend,
-            closeProcesses: closeCodexProcesses,
+            invoke: (command, args) => invokeBackend(command, { ...args, operationId }),
+            onReopenFailure: rememberReopenFailure,
+            closeProcesses: (reopen, force, all) => closeCodexProcesses(reopen, force, all, operationId),
             switchAccount: async (accountId, expectedActiveId) => {
               setSwitchingId(accountId);
-              await switchAccount(accountId, expectedActiveId);
+              warning = await switchAccount(accountId, expectedActiveId, operationId);
             },
-            onRecoveryStateChange: setRecoveryState,
+            onRecoveryStateChange: state => {
+              setSwitchingId(null);
+              setIsCompletingForceClose(false);
+              setRecoveryState(state);
+            },
             showToast: showWarmupToast,
             formatError: formatWarmupError,
           });
         } finally {
+          await endTransition(operationId);
+          if (warning) showWarmupToast(warning, true);
           setSwitchingId(null);
           setIsCompletingForceClose(false);
           forceCloseInFlightRef.current = false;
@@ -1001,7 +1060,8 @@ function Workspace({ initial }: { initial?: FirstLaunchChoice }) {
           const current = await invokeBackend<AccountInfo | null>("get_live_active_account_info");
           if (current?.id !== sourceId) throw new Error("The active account changed before switching");
           if (!autoSwitchEnabledRef.current) throw new Error("Auto-switch was turned off");
-          await switchAccount(target.id, sourceId);
+          const warning = await switchAccount(target.id, sourceId);
+          if (warning) showWarmupToast(warning, true);
         } finally { setSwitchingId(null); }
       }
     },
@@ -1545,17 +1605,24 @@ function Workspace({ initial }: { initial?: FirstLaunchChoice }) {
   };
 
   const handleOpenCodexApp = async () => {
+    if (forceCloseInFlightRef.current || switchingId || isOpeningCodex || autoSwitcher.switching.current) return;
     try {
       setIsOpeningCodex(true);
-      await invokeBackend("open_codex_app");
+      const retry = retryDesktop.current;
+      retryDesktop.current = null;
+      if (retry && retry.until > Date.now() && accounts.some(a => a.is_active && a.id === retry.accountId)) {
+        await invokeBackend("reopen_closed_codex_desktop", {
+          ...desktopReopenArgs(retry.token), expectedAccountId: retry.accountId, recoverGoals: false,
+        });
+      } else {
+        await invokeBackend("open_codex_app");
+      }
       showWarmupToast("Codex app opened.");
-      setTimeout(() => {
-        void checkProcesses();
-      }, 1500);
     } catch (err) {
       console.error("Failed to open Codex app:", err);
       showWarmupToast(`Open Codex failed: ${formatWarmupError(err)}`, true);
     } finally {
+      await checkProcesses();
       setIsOpeningCodex(false);
     }
   };
@@ -1652,11 +1719,11 @@ function Workspace({ initial }: { initial?: FirstLaunchChoice }) {
           setPendingSwitchAccountId(null);
           setForceCloseConfirmOpen(true);
         },
-        isCloseDisabled: isForceClosingCodex || autoSwitcher.busy,
-        canOpen: true,
+        isCloseDisabled: isOpeningCodex || !!switchingId || isForceClosingCodex || autoSwitcher.busy || recoveryState?.status === "running",
+        canOpen: !isLinux,
         onOpen: () => void handleOpenCodexApp(),
         isOpening: isOpeningCodex,
-        isOpenDisabled: isOpeningCodex || isCompletingForceClose || switchingId !== null,
+        isOpenDisabled: !processInfo || autoSwitcher.busy || recoveryState?.status === "running" || isOpeningCodex || isCompletingForceClose || switchingId !== null,
         allMasked,
         onToggleMaskAll: toggleMaskAll,
         onRefresh: () => void handleRefresh(),
@@ -1825,21 +1892,21 @@ function Workspace({ initial }: { initial?: FirstLaunchChoice }) {
         <div className="sw-shell dash-title">
           <h2><span className="dash-caption">Accounts</span> <span className="dash-count">{listedCount}</span></h2>
           <div className="list-toolbar" ref={setListToolbar} />
-          {isTauriRuntime() && activeProvider === "codex" && shownApp.count !== undefined && (
+          {isTauriRuntime() && activeProvider === "codex" && (
             <div className="dash-process" data-running={hasRunningProcesses}>
-              <span role="status" title={`${shownApp.count} Codex processes running`}>
+              <span role="status" title={processInfo ? `${shownApp.count} Codex processes running` : "Codex status unavailable"}>
                 <span className="dash-process-name">Codex </span>
-                {hasRunningProcesses ? "running" : "stopped"}
-                {shownApp.count > 1 && ` (${shownApp.count})`}
+                {!processInfo ? "unknown" : hasRunningProcesses ? "running" : "stopped"}
+                {(shownApp.count ?? 0) > 1 && ` (${shownApp.count})`}
               </span>
-              <button
+              {(hasRunningProcesses || shownApp.canOpen) && <button
                 type="button"
                 onClick={hasRunningProcesses ? shownApp.onClose : shownApp.onOpen}
                 disabled={hasRunningProcesses ? shownApp.isCloseDisabled : shownApp.isOpenDisabled}
                 title={hasRunningProcesses ? "Close running Codex processes" : "Open Codex app"}
               >
                 {hasRunningProcesses ? "Close" : shownApp.isOpening ? "Opening…" : "Open"}
-              </button>
+              </button>}
             </div>
           )}
           {isTauriRuntime() && activeProvider === "codex" && (
@@ -2033,7 +2100,7 @@ function Workspace({ initial }: { initial?: FirstLaunchChoice }) {
               onRefresh={() => refreshSingleUsage(account.id, { refreshMetadata: true })}
               onRename={(newName) => renameAccount(account.id, newName)}
               switching={switchingId === account.id}
-              switchDisabled={switchingId !== null || isForceClosingCodex || autoSwitcher.busy}
+              switchDisabled={isOpeningCodex || recoveryState?.status === "running" || switchingId !== null || isForceClosingCodex || autoSwitcher.busy}
               appRunning={hasRunningProcesses ?? false}
               warmingUp={
                 isWarmingAll ||

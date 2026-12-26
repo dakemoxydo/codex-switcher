@@ -562,8 +562,12 @@ function TrayMenu() {
             return;
           }
         } else {
-          await invokeBackend("switch_account", { accountId: account.id });
+          const note = await invokeBackend<string | null>("switch_account", { accountId: account.id });
           await emit(ACCOUNTS_CHANGED_EVENT);
+          if (note) {
+            setError(note);
+            return;
+          }
         }
         void invokeBackend("hide_tray_window");
       } catch (err) {

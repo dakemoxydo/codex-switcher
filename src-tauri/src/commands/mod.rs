@@ -3,6 +3,7 @@
 pub mod account;
 pub mod account_stats;
 pub mod antigravity;
+pub mod lifecycle;
 pub mod oauth;
 pub mod process;
 pub mod provider;

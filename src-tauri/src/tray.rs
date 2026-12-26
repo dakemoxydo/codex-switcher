@@ -463,7 +463,12 @@ fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
                     return;
                 }
 
-                if let Err(error) = switch_account_by_id(&account_id).await {
+                let result = switch_account_by_id(&account_id).await;
+                if let Ok(Some(note)) = &result {
+                    eprintln!("{note}");
+                    let _ = app.emit("codex-switch-warning", note);
+                }
+                if let Err(error) = result {
                     eprintln!("Failed to switch account from tray: {error}");
                     refresh_menu(&app);
                     if is_codex_running_switch_block(&error) {
