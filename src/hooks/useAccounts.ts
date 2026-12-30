@@ -14,6 +14,7 @@ export function useAccounts() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const accountsRef = useRef<AccountWithUsage[]>([]);
+  const lifecycle = useRef(new AbortController());
   const usageOwners = useRef(new Map<string, symbol>());
   const metadataRefreshInFlightRef = useRef(new Set<string>());
   // Orders login starts and cancels, so a late cancel never stops a newer login.
@@ -71,10 +72,18 @@ export function useAccounts() {
   );
 
   const loadAccounts = useCallback(async (preserveUsage = false) => {
+    const { signal } = lifecycle.current;
     try {
       setLoading(true);
       setError(null);
       const accountList = await invokeBackend<AccountInfo[]>("list_accounts");
+      if (signal.aborted) return [];
+      if (usageOwners.current.size) {
+        const present = new Set(accountList.map((account) => account.id));
+        for (const id of usageOwners.current.keys()) {
+          if (!present.has(id)) usageOwners.current.delete(id);
+        }
+      }
       
       if (preserveUsage) {
         // Preserve existing usage data when just updating account info
@@ -93,10 +102,10 @@ export function useAccounts() {
       }
       return accountList;
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (!signal.aborted) setError(err instanceof Error ? err.message : String(err));
       return [];
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   }, []);
 
@@ -105,6 +114,7 @@ export function useAccounts() {
       accountList?: AccountInfo[] | AccountWithUsage[]
     ) => {
       const list = accountList ?? accountsRef.current;
+      const { signal } = lifecycle.current;
       const dueAccounts = list.filter(
         (account) => !metadataRefreshInFlightRef.current.has(account.id)
       );
@@ -119,9 +129,11 @@ export function useAccounts() {
         dueAccounts,
         async (account) => {
           try {
+            if (signal.aborted) return;
             const metadata = await invokeBackend<AccountInfo>("refresh_account_metadata", {
               accountId: account.id,
             });
+            if (signal.aborted) return;
             setAccounts((prev) => {
               const index = prev.findIndex((item) => item.id === account.id);
               const item = prev[index];
@@ -157,7 +169,7 @@ export function useAccounts() {
     ) => {
       try {
         const list = accountList ?? accountsRef.current;
-        if (list.length === 0) {
+        if (lifecycle.current.signal.aborted || list.length === 0) {
           return;
         }
 
@@ -176,7 +188,7 @@ export function useAccounts() {
               return usage ? { ...account, usage, usageLoading: false } : account;
             })
           );
-        });
+        }, lifecycle.current.signal);
 
         setAccounts((prev) =>
           prev.map((account) =>
@@ -199,7 +211,9 @@ export function useAccounts() {
             list,
             async (account) => {
               try {
+                if (!batch.owns(account.id)) return;
                 const usage = await invokeBackend<UsageInfo>("get_usage", {
+                  deferTray: true,
                   accountId: account.id,
                 });
                 batch.add(account.id, usage);
@@ -236,6 +250,9 @@ export function useAccounts() {
     accountId: string,
     options?: { refreshMetadata?: boolean }
   ) => {
+    if (lifecycle.current.signal.aborted) {
+      return buildUsageError(accountId, "Usage refresh cancelled", null);
+    }
     // Newer reads supersede pending responses, including the tray report.
     const owner = Symbol();
     usageOwners.current.set(accountId, owner);
@@ -250,8 +267,11 @@ export function useAccounts() {
           a.id === accountId ? { ...a, usageLoading: true } : a
         )
       );
-      const usage = await invokeBackend<UsageInfo>("get_usage", { accountId });
-      if (usageOwners.current.get(accountId) !== owner) return usage;
+      const usage = await invokeBackend<UsageInfo>("get_usage", { accountId, deferTray: true });
+      // The warm-up caller must not act on a superseded reading either.
+      if (usageOwners.current.get(accountId) !== owner) {
+        return buildUsageError(accountId, "Usage refresh superseded", account?.plan_type ?? null);
+      }
       setAccounts((prev) =>
         prev.map((a) =>
           a.id === accountId ? { ...a, usage, usageLoading: false } : a
@@ -259,7 +279,9 @@ export function useAccounts() {
       );
       reportUsageToTray([usage]);
       await metadataPromise;
-      return usage;
+      return usageOwners.current.get(accountId) === owner
+        ? usage
+        : buildUsageError(accountId, "Usage refresh superseded", account?.plan_type ?? null);
     } catch (err) {
       if (usageOwners.current.get(accountId) !== owner) throw err;
       console.error("Failed to refresh single usage:", err);
@@ -469,7 +491,10 @@ export function useAccounts() {
   }, []);
 
   useEffect(() => {
+    if (lifecycle.current.signal.aborted) lifecycle.current = new AbortController();
+    const scope = lifecycle.current;
     loadAccounts().then((accountList) => {
+      if (scope.signal.aborted) return;
       void refreshUsage(accountList);
       // Populate live expiry immediately. The native background process keeps
       // its cache current while a desktop webview is hidden or suspended.
@@ -490,6 +515,8 @@ export function useAccounts() {
       : undefined;
     
     return () => {
+      scope.abort();
+      usageOwners.current.clear();
       clearInterval(usageInterval);
       if (metadataInterval !== undefined) clearInterval(metadataInterval);
     };
