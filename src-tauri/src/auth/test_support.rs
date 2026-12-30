@@ -20,6 +20,14 @@ pub(crate) struct TestHome {
 }
 
 impl TestHome {
+    pub(crate) fn run_worker<T>(&self, work: impl FnOnce() -> T) -> T {
+        assert!(home_dir().is_err());
+        TEST_HOME.with(|home| *home.borrow_mut() = Some(self.root.clone()));
+        let result = work();
+        TEST_HOME.with(|home| *home.borrow_mut() = None);
+        result
+    }
+
     pub(crate) fn new() -> Self {
         assert!(home_dir().is_err(), "test homes must not be nested");
         let root =

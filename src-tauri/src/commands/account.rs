@@ -3,8 +3,8 @@
 use crate::auth::{
     add_account, create_chatgpt_account_from_refresh_token, ensure_chatgpt_tokens_fresh_locked,
     get_active_account, import_from_auth_json, import_from_auth_json_contents, load_accounts,
-    read_current_auth, remove_account, save_accounts, set_active_account, switch_to_account,
-    sync_active_account_tokens, touch_account, AUTH_OPERATION_LOCK,
+    read_current_auth, remove_account, set_active_account, switch_to_account,
+    sync_active_account_tokens, touch_account, AccountWrite, AUTH_OPERATION_LOCK,
 };
 use crate::types::{
     parse_chatgpt_id_token_claims, AccountInfo, AccountsStore, AuthData, AuthDotJson,
@@ -200,7 +200,7 @@ async fn switch_account_checked(
     expected_active_id: Option<&str>,
 ) -> Result<(), String> {
     let _auth_guard = AUTH_OPERATION_LOCK.lock().await;
-    let mut store = load_accounts().map_err(|e| e.to_string())?;
+    let (writer, mut store) = AccountWrite::begin().map_err(|e| e.to_string())?;
     // Check under the same auth lock used by native tray switches.
     if expected_active_id.is_some() && store.active_account_id.as_deref() != expected_active_id {
         return Err("The active account changed; automatic switch cancelled".into());
@@ -238,7 +238,7 @@ async fn switch_account_checked(
             if live_auth_matches_account(&store.accounts[target_index], auth) {
                 // Codex may have rotated tokens for the same authenticated user.
                 if sync_active_account_tokens(&mut store, auth) {
-                    save_accounts(&store).map_err(|e| e.to_string())?;
+                    writer.save(&store).map_err(|e| e.to_string())?;
                 }
                 return Ok(());
             }
@@ -260,10 +260,11 @@ async fn switch_account_checked(
             .and_then(|id| store.accounts.iter().find(|account| account.id == id))
             .is_some_and(|account| live_auth_matches_account(account, auth));
         if can_sync && sync_active_account_tokens(&mut store, auth) {
-            save_accounts(&store).map_err(|e| e.to_string())?;
+            writer.save(&store).map_err(|e| e.to_string())?;
         }
     }
 
+    drop(writer);
     let account = ensure_chatgpt_tokens_fresh_locked(&store.accounts[target_index])
         .await
         .map_err(|e| e.to_string())?;
@@ -344,8 +345,8 @@ pub async fn import_accounts_slim_text(payload: String) -> Result<ImportAccounts
         })?;
     validate_imported_store(&imported).map_err(|e| format!("{e:#}"))?;
 
-    let (merged, summary) = merge_accounts_store(current, imported);
-    save_accounts(&merged).map_err(|e| e.to_string())?;
+    // The store may have changed during token refresh. Merge into the latest version.
+    let summary = commit_import(imported)?;
     Ok(ImportAccountsSummary {
         total_in_payload,
         imported_count: summary.imported_count,
@@ -379,10 +380,7 @@ pub async fn import_accounts_full_encrypted_file(
         .map_err(|e| e.to_string())?;
     validate_imported_store(&imported).map_err(|e| e.to_string())?;
 
-    let current = load_accounts().map_err(|e| e.to_string())?;
-    let (merged, summary) = merge_accounts_store(current, imported);
-    save_accounts(&merged).map_err(|e| e.to_string())?;
-    Ok(summary)
+    commit_import(imported)
 }
 
 /// Import full account config from encrypted bytes uploaded through the browser UI.
@@ -393,10 +391,7 @@ pub async fn import_accounts_full_encrypted_bytes(
         decode_full_encrypted_store(&bytes, FULL_PRESET_PASSPHRASE).map_err(|e| e.to_string())?;
     validate_imported_store(&imported).map_err(|e| e.to_string())?;
 
-    let current = load_accounts().map_err(|e| e.to_string())?;
-    let (merged, summary) = merge_accounts_store(current, imported);
-    save_accounts(&merged).map_err(|e| e.to_string())?;
-    Ok(summary)
+    commit_import(imported)
 }
 
 /// Find positively identified Antigravity codex assistant processes on Unix.
@@ -784,6 +779,13 @@ fn validate_imported_store(store: &AccountsStore) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+fn commit_import(imported: AccountsStore) -> Result<ImportAccountsSummary, String> {
+    let (writer, current) = AccountWrite::begin().map_err(|e| e.to_string())?;
+    let (merged, summary) = merge_accounts_store(current, imported);
+    writer.save(&merged).map_err(|e| e.to_string())?;
+    Ok(summary)
 }
 
 fn merge_accounts_store(

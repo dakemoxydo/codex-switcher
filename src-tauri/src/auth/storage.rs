@@ -157,35 +157,57 @@ pub(crate) fn open_account_lock() -> Result<fs::File> {
     Ok(guard)
 }
 
-/// Replace the store as one file so even same-size edits change its identity.
-pub fn save_accounts(store: &AccountsStore) -> Result<()> {
-    use std::io::Write;
-    let path = get_accounts_file()?;
-    let content =
-        serde_json::to_string_pretty(store).context("Failed to serialize accounts store")?;
-    let guard = open_account_lock()?;
-    let mut tmp = tempfile::NamedTempFile::new_in(get_config_dir()?)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        tmp.as_file()
-            .set_permissions(fs::Permissions::from_mode(0o600))?;
+/// Hold the same lock from the initial read through replacement. Locking
+/// just the rename lets a stale writer undo edits or restore deleted accounts.
+/// Never keep this guard across a network request.
+pub(crate) struct AccountWrite {
+    _lock: fs::File,
+}
+
+impl AccountWrite {
+    fn lock() -> Result<Self> {
+        let file = open_account_lock()?;
+        file.lock().context("Failed to lock account storage")?;
+        Ok(Self { _lock: file })
     }
-    tmp.write_all(content.as_bytes())?;
-    tmp.as_file().sync_all()?;
-    guard.lock().context("Failed to lock account storage")?;
-    tmp.persist(&path)
-        .map_err(|error| error.error)
-        .with_context(|| format!("Failed to replace accounts file: {}", path.display()))?;
-    Ok(())
+
+    pub(crate) fn begin() -> Result<(Self, AccountsStore)> {
+        let guard = Self::lock()?;
+        Ok((guard, load_accounts()?))
+    }
+
+    pub(crate) fn save(&self, store: &AccountsStore) -> Result<()> {
+        use std::io::Write;
+        let path = get_accounts_file()?;
+        let content =
+            serde_json::to_string_pretty(store).context("Failed to serialize accounts store")?;
+        let mut tmp = tempfile::NamedTempFile::new_in(get_config_dir()?)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            tmp.as_file()
+                .set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+        tmp.write_all(content.as_bytes())?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(&path)
+            .map_err(|error| error.error)
+            .with_context(|| format!("Failed to replace accounts file: {}", path.display()))?;
+        Ok(())
+    }
+}
+
+/// Replace the entire store. Use AccountWrite::begin for edits.
+pub fn save_accounts(store: &AccountsStore) -> Result<()> {
+    AccountWrite::lock()?.save(store)
 }
 
 /// Add a new account to the store
 pub fn add_account(account: StoredAccount) -> Result<StoredAccount> {
-    let mut store = load_accounts()?;
+    let (writer, mut store) = AccountWrite::begin()?;
 
     let stored = add_account_to_store(&mut store, account)?;
-    save_accounts(&store)?;
+    writer.save(&store)?;
     Ok(stored)
 }
 
@@ -205,7 +227,7 @@ fn add_account_to_store(
 
 /// Remove an account by ID
 pub fn remove_account(account_id: &str) -> Result<()> {
-    let mut store = load_accounts()?;
+    let (writer, mut store) = AccountWrite::begin()?;
 
     let initial_len = store.accounts.len();
     store.accounts.retain(|a| a.id != account_id);
@@ -219,13 +241,13 @@ pub fn remove_account(account_id: &str) -> Result<()> {
         store.active_account_id = store.accounts.first().map(|a| a.id.clone());
     }
 
-    save_accounts(&store)?;
+    writer.save(&store)?;
     Ok(())
 }
 
 /// Update the active account ID
 pub fn set_active_account(account_id: &str) -> Result<()> {
-    let mut store = load_accounts()?;
+    let (writer, mut store) = AccountWrite::begin()?;
 
     // Verify the account exists
     if !store.accounts.iter().any(|a| a.id == account_id) {
@@ -233,7 +255,7 @@ pub fn set_active_account(account_id: &str) -> Result<()> {
     }
 
     store.active_account_id = Some(account_id.to_string());
-    save_accounts(&store)?;
+    writer.save(&store)?;
     Ok(())
 }
 
@@ -255,11 +277,11 @@ pub fn get_active_account() -> Result<Option<StoredAccount>> {
 
 /// Update an account's last_used_at timestamp
 pub fn touch_account(account_id: &str) -> Result<()> {
-    let mut store = load_accounts()?;
+    let (writer, mut store) = AccountWrite::begin()?;
 
     if let Some(account) = store.accounts.iter_mut().find(|a| a.id == account_id) {
         account.last_used_at = Some(chrono::Utc::now());
-        save_accounts(&store)?;
+        writer.save(&store)?;
     }
 
     Ok(())
@@ -273,7 +295,7 @@ pub fn update_account_metadata(
     plan_type: Option<String>,
     subscription_expires_at: Option<Option<DateTime<Utc>>>,
 ) -> Result<StoredAccount> {
-    let mut store = load_accounts()?;
+    let (writer, mut store) = AccountWrite::begin()?;
 
     // Check for duplicate names first (if renaming)
     if let Some(ref new_name) = name {
@@ -325,7 +347,7 @@ pub fn update_account_metadata(
 
     let updated = account.clone();
     if changed {
-        save_accounts(&store)?;
+        writer.save(&store)?;
         println!("[Account] Saved updated metadata for: {}", updated.name);
     }
     Ok(updated)
@@ -342,7 +364,7 @@ pub fn update_account_chatgpt_tokens(
     plan_type: Option<String>,
     subscription_expires_at: Option<DateTime<Utc>>,
 ) -> Result<StoredAccount> {
-    let mut store = load_accounts()?;
+    let (writer, mut store) = AccountWrite::begin()?;
 
     let account = store
         .accounts
@@ -382,7 +404,7 @@ pub fn update_account_chatgpt_tokens(
     }
 
     let updated = account.clone();
-    save_accounts(&store)?;
+    writer.save(&store)?;
     Ok(updated)
 }
 
@@ -394,14 +416,60 @@ pub fn get_masked_account_ids() -> Result<Vec<String>> {
 
 /// Set the list of masked account IDs
 pub fn set_masked_account_ids(ids: Vec<String>) -> Result<()> {
-    let mut store = load_accounts()?;
+    let (writer, mut store) = AccountWrite::begin()?;
     store.masked_account_ids = ids;
-    save_accounts(&store)?;
+    writer.save(&store)?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn masking_cannot_restore_an_account_deleted_by_another_writer() {
+        let home = crate::auth::test_support::TestHome::new();
+        let keep =
+            super::add_account(StoredAccount::new_api_key("keep".into(), "test".into())).unwrap();
+        let remove =
+            super::add_account(StoredAccount::new_api_key("remove".into(), "test".into())).unwrap();
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                home.run_worker(|| {
+                    start.wait();
+                    super::remove_account(&remove.id).unwrap();
+                })
+            });
+            start.wait();
+            super::set_masked_account_ids(vec![keep.id.clone()]).unwrap();
+        });
+        let store = super::load_accounts().unwrap();
+        assert_eq!(store.accounts.len(), 1);
+        assert_eq!(store.accounts[0].id, keep.id);
+        assert_eq!(store.masked_account_ids, [keep.id]);
+    }
+
+    #[test]
+    fn concurrent_account_additions_preserve_every_completed_write() {
+        let home = crate::auth::test_support::TestHome::new();
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for index in 0..8 {
+                let (home, start) = (&home, &start);
+                scope.spawn(move || {
+                    home.run_worker(|| {
+                        start.wait();
+                        super::add_account(StoredAccount::new_api_key(
+                            format!("worker-{index}"),
+                            "test".into(),
+                        ))
+                        .unwrap();
+                    })
+                });
+            }
+        });
+        assert_eq!(super::load_accounts().unwrap().accounts.len(), 8);
+    }
+
     use super::{add_account_to_store, sync_active_account_tokens};
     use crate::types::{AccountsStore, AuthData, AuthDotJson, StoredAccount, TokenData};
     use base64::Engine;

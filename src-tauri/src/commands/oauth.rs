@@ -6,7 +6,7 @@ use tokio::sync::oneshot;
 
 use crate::auth::oauth_server::{start_oauth_login, wait_for_oauth_login, OAuthLoginResult};
 use crate::auth::{
-    add_account, load_accounts, read_current_auth, save_accounts, switch_to_account,
+    add_account, load_accounts, read_current_auth, switch_to_account, AccountWrite,
     AUTH_OPERATION_LOCK,
 };
 use crate::types::{
@@ -143,7 +143,7 @@ fn save_relogin_with_check(
     new: StoredAccount,
     check_active: impl FnOnce() -> Result<(), String>,
 ) -> Result<StoredAccount, String> {
-    let mut store = load_accounts().map_err(|e| e.to_string())?;
+    let (writer, mut store) = AccountWrite::begin().map_err(|e| e.to_string())?;
     let active = store.active_account_id.as_deref() == Some(id);
     let account = store
         .accounts
@@ -167,7 +167,7 @@ fn save_relogin_with_check(
             format!("Could not update Codex auth; saved account was not changed: {e}")
         })?;
     }
-    save_accounts(&store).map_err(|e| {
+    writer.save(&store).map_err(|e| {
         if active {
             format!("Codex login renewed, but saving the account failed: {e}. Refresh usage to sync it again.")
         } else {
