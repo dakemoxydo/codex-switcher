@@ -61,8 +61,7 @@ pub async fn get_usage_batch(
     account_ids: Vec<String>,
     preview: tauri::ipc::Channel<UsageInfo>,
 ) -> Vec<UsageInfo> {
-    let accounts =
-        super::usage_accounts::usage_accounts(account_ids, load_accounts, std::time::Instant::now);
+    let accounts = super::usage_accounts::usage_accounts(account_ids);
     let mut pending = stream::iter(accounts)
         .map(|(id, account)| async move {
             match account {
