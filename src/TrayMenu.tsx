@@ -197,6 +197,17 @@ function TrayMenu() {
   const openingsRef = useRef(0);
   const tabPicksRef = useRef(0);
   const providerRequestRef = useRef(0);
+  const codexRequest = useRef(0);
+  const clearCodexRows = useCallback(() => {
+    ++codexRequest.current;
+    setAccounts([]);
+  }, []);
+
+  useEffect(() => {
+    // The popup is reused. Drop its old identities before it is shown again.
+    window.addEventListener("blur", clearCodexRows);
+    return () => window.removeEventListener("blur", clearCodexRows);
+  }, [clearCodexRows]);
   const [maskedIds, setMaskedIds] = useState(readProviderMaskedIds);
   const claudeAuto = useClaudeAutoWarmup(activeTab === "claude");
   const [antigravityQuota, setAntigravityQuota] = useState<AntigravityQuota | null>(null);
@@ -329,13 +340,21 @@ function TrayMenu() {
     }
   }, []);
 
+  const readCodexRows = useCallback(async () => {
+    const request = ++codexRequest.current;
+    const list = await invokeBackend<AccountInfo[]>("list_tray_accounts");
+    if (request !== codexRequest.current) return null;
+    setAccounts(list);
+    setUsageById(prev => retainUsageForAccounts(prev, list));
+    setError(null);
+    return list;
+  }, []);
+
   const loadCodex = useCallback(async () => {
     try {
       void loadDockDisplayMode();
-      const list = await invokeBackend<AccountInfo[]>("list_accounts");
-      setAccounts(list);
-      setUsageById((prev) => retainUsageForAccounts(prev, list));
-      setError(null);
+      const list = await readCodexRows();
+      if (!list) return;
       void loadUsage(list);
       void loadActiveStats(list);
     } catch (err) {
@@ -343,7 +362,7 @@ function TrayMenu() {
     } finally {
       if (activeTabRef.current === "codex") setLoading(false);
     }
-  }, [loadActiveStats, loadDockDisplayMode, loadUsage]);
+  }, [loadActiveStats, loadDockDisplayMode, loadUsage, readCodexRows]);
 
   /** Returns null when the tab changed or a newer list was asked for meanwhile. */
   const fetchProviderAccounts = useCallback(async (provider: ExternalProvider) => {
@@ -430,6 +449,7 @@ function TrayMenu() {
 
   /** The tab comes first: loading Claude's can make macOS ask for its keychain entries. */
   const handleOpened = useCallback(async () => {
+    clearCodexRows();
     const opening = ++openingsRef.current;
     antigravityLoadRef.current++;
     setIsAntigravityCurrent(false);
@@ -442,16 +462,14 @@ function TrayMenu() {
     const isPicked = picks !== tabPicksRef.current;
     if (!isPicked && tab && tab !== shownTab) openTab(tab);
     else if (activeTabRef.current === shownTab) await load();
-  }, [load, openTab]);
+  }, [load, openTab, clearCodexRows]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
       if (activeTab === "codex") {
-        const list = await invokeBackend<AccountInfo[]>("list_accounts");
-        setAccounts(list);
-        setUsageById((prev) => retainUsageForAccounts(prev, list));
-        setError(null);
+        const list = await readCodexRows();
+        if (!list) return;
         await Promise.all([loadUsage(list), loadActiveStats(list)]);
       } else if (activeTab === "antigravity") {
         await loadAntigravity(true);
@@ -464,7 +482,7 @@ function TrayMenu() {
     } finally {
       setRefreshing(false);
     }
-  }, [activeTab, fetchProviderAccounts, loadActiveStats, loadAntigravity, loadProviderUsage, loadUsage]);
+  }, [activeTab, fetchProviderAccounts, loadActiveStats, loadAntigravity, loadProviderUsage, loadUsage, readCodexRows]);
 
   const handleAutoWarmupToggle = useCallback(async () => {
     const next = !autoWarmupAllEnabled;
@@ -521,7 +539,16 @@ function TrayMenu() {
         })
       );
       keep(
+        await listen("codex-masks-changed", () => {
+          clearCodexRows();
+          if (activeTabRef.current === "codex") {
+            void readCodexRows().catch(err => setError(formatError(err)));
+          }
+        })
+      );
+      keep(
         await listen(ACCOUNTS_CHANGED_EVENT, () => {
+          clearCodexRows();
           if (activeTabRef.current === "codex") void load();
         })
       );
@@ -550,7 +577,7 @@ function TrayMenu() {
       disposed = true;
       unlisteners.forEach((unlisten) => unlisten());
     };
-  }, [load, handleOpened]);
+  }, [load, handleOpened, clearCodexRows, readCodexRows]);
 
   const handleSwitch = useCallback(
     async (account: { id: string; is_active: boolean }) => {

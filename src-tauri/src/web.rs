@@ -15,8 +15,7 @@ use crate::commands::{
     export_accounts_slim_text, fetch_usage, get_account_usage_stats, get_active_account_info,
     get_masked_account_ids, import_accounts_full_encrypted_bytes, import_accounts_slim_text,
     kill_codex_processes, list_accounts, refresh_account_metadata, refresh_all_accounts_usage,
-    rename_account, set_masked_account_ids, start_login, switch_account, warmup_account,
-    warmup_all_accounts,
+    rename_account, start_login, switch_account, warmup_account, warmup_all_accounts,
 };
 
 #[derive(Debug, Deserialize)]
@@ -221,7 +220,7 @@ async fn invoke_web_command(command: &str, payload: Value) -> Result<Value, Stri
         "get_masked_account_ids" => to_json(get_masked_account_ids().await?),
         "set_masked_account_ids" => {
             let args: MaskedIdsArgs = parse_args(payload)?;
-            to_json(set_masked_account_ids(args.ids).await?)
+            to_json(crate::auth::set_masked_account_ids(args.ids).map_err(|e| e.to_string())?)
         }
         "check_codex_processes" => to_json(check_codex_processes().await?),
         "kill_codex_processes" => {

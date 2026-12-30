@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     LazyLock, Mutex,
@@ -16,7 +16,7 @@ use tauri::{
 
 use crate::{
     api::usage::get_account_usage,
-    auth::{get_account, get_accounts_file, load_accounts, load_app_settings},
+    auth::{get_account, get_accounts_file, load_accounts, load_app_settings, mask_lookup},
     commands::{
         is_codex_running_switch_block, restore_main_window, switch_account_by_id,
         window::TRAY_WINDOW,
@@ -378,16 +378,6 @@ fn position_near_cursor<R: Runtime>(
 // ============================================================================
 // Native menu (the only tray interaction on Linux; right-click on macOS/Windows)
 // ============================================================================
-
-// Scanning is cheaper for short lists. Index larger lists once per menu rebuild
-// without cloning account IDs or keeping a cache across mask changes.
-fn mask_lookup(ids: &[String]) -> impl Fn(&str) -> bool + '_ {
-    let index = (ids.len() > 32).then(|| ids.iter().map(String::as_str).collect::<HashSet<_>>());
-    move |id| match &index {
-        Some(set) => set.contains(id),
-        None => ids.iter().any(|masked| masked == id),
-    }
-}
 
 fn build_menu<R: Runtime>(app: &AppHandle<R>, store: &AccountsStore) -> tauri::Result<Menu<R>> {
     let menu = Menu::new(app)?;

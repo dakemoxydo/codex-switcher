@@ -69,14 +69,31 @@ struct SlimAccountPayload {
 /// List all accounts with their info
 #[tauri::command]
 pub async fn list_accounts() -> Result<Vec<AccountInfo>, String> {
+    account_list(false)
+}
+
+/// Resolve masks and identities from one snapshot. Hidden names and emails
+/// never need to enter the tray webview.
+#[tauri::command]
+pub async fn list_tray_accounts() -> Result<Vec<AccountInfo>, String> {
+    account_list(true)
+}
+
+fn account_list(for_tray: bool) -> Result<Vec<AccountInfo>, String> {
     let store = load_accounts().map_err(|e| e.to_string())?;
     let active_id = store.active_account_id.as_deref();
 
+    let masked = for_tray.then(|| crate::auth::mask_lookup(&store.masked_account_ids));
     let accounts: Vec<AccountInfo> = store
         .accounts
         .iter()
-        .map(|a| {
+        .enumerate()
+        .map(|(index, a)| {
             let mut info = AccountInfo::from_stored(a, active_id);
+            if masked.as_ref().is_some_and(|contains| contains(&a.id)) {
+                info.name = format!("Hidden account {}", index + 1);
+                info.email = None;
+            }
             super::usage::apply_cached_account_metadata(&mut info);
             info
         })
@@ -847,8 +864,17 @@ pub async fn get_masked_account_ids() -> Result<Vec<String>, String> {
 
 /// Set the list of masked account IDs
 #[tauri::command]
-pub async fn set_masked_account_ids(ids: Vec<String>) -> Result<(), String> {
-    crate::auth::storage::set_masked_account_ids(ids).map_err(|e| e.to_string())
+pub async fn set_masked_account_ids(app: tauri::AppHandle, ids: Vec<String>) -> Result<(), String> {
+    crate::auth::storage::set_masked_account_ids(ids).map_err(|e| e.to_string())?;
+    #[cfg(desktop)]
+    {
+        use tauri::Emitter;
+        crate::tray::refresh(&app);
+        let _ = app.emit_to(super::window::TRAY_WINDOW, "codex-masks-changed", ());
+    }
+    #[cfg(not(desktop))]
+    let _ = app;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -859,6 +885,32 @@ mod active_account_repair_tests {
     };
     use crate::auth::{get_codex_auth_file, load_accounts, read_current_auth, save_accounts};
     use crate::types::{AccountsStore, StoredAccount};
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tray_hides_private_fields_without_changing_the_dashboard() {
+        let _home = crate::auth::test_support::TestHome::new();
+        let mut hidden = StoredAccount::new_api_key("Secret".into(), "test".into());
+        hidden.email = Some("private@example.invalid".into());
+        let visible = StoredAccount::new_api_key("Public".into(), "test".into());
+        save_accounts(&AccountsStore {
+            accounts: vec![hidden.clone(), visible],
+            active_account_id: Some(hidden.id.clone()),
+            masked_account_ids: vec![hidden.id.clone()],
+            ..Default::default()
+        })
+        .unwrap();
+        let rows = super::list_tray_accounts().await.unwrap();
+        assert_eq!(rows[0].name, "Hidden account 1");
+        assert_eq!(rows[0].email, None);
+        assert!(rows[0].is_active);
+        assert_eq!(rows[1].name, "Public");
+        assert_eq!(super::list_accounts().await.unwrap()[0].name, "Secret");
+        crate::auth::set_masked_account_ids(vec![]).unwrap();
+        assert_eq!(
+            super::list_tray_accounts().await.unwrap()[0].email,
+            hidden.email
+        );
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn healthy_active_account_click_preserves_auth_file_without_restarting_anything() {

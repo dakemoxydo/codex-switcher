@@ -21,7 +21,7 @@ use commands::{
     export_accounts_slim_text, get_account_reset_credits, get_account_usage_stats,
     get_active_account_info, get_dock_display_mode, get_masked_account_ids, get_only_app_tab,
     get_usage, get_usage_batch, hide_tray_window, import_accounts_full_encrypted_file,
-    import_accounts_slim_text, kill_codex_processes, list_accounts,
+    import_accounts_slim_text, kill_codex_processes, list_accounts, list_tray_accounts,
     open_codex_recovery_conversation, open_main_window, prepare_codex_session_recovery,
     provider_auto_warmup, provider_check_processes, provider_clear_auth, provider_delete_account,
     provider_get_usage, provider_import_current, provider_import_file, provider_kill_processes,
@@ -83,6 +83,7 @@ pub fn run() {
             commands::reopen_closed_codex_desktop,
             // Account management
             list_accounts,
+            list_tray_accounts,
             get_active_account_info,
             add_account_from_file,
             switch_account,

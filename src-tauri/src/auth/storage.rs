@@ -181,6 +181,9 @@ impl AccountWrite {
         let path = get_accounts_file()?;
         let content =
             serde_json::to_string_pretty(store).context("Failed to serialize accounts store")?;
+        #[cfg(windows)]
+        let mut tmp = windows_store::replacement(&path)?;
+        #[cfg(not(windows))]
         let mut tmp = tempfile::NamedTempFile::new_in(get_config_dir()?)?;
         #[cfg(unix)]
         {
@@ -194,6 +197,139 @@ impl AccountWrite {
             .map_err(|error| error.error)
             .with_context(|| format!("Failed to replace accounts file: {}", path.display()))?;
         Ok(())
+    }
+}
+
+#[cfg(windows)]
+mod windows_store {
+    use std::{
+        fs, io,
+        os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+        path::Path,
+    };
+    use windows_sys::Win32::{
+        Foundation::{ERROR_INSUFFICIENT_BUFFER, GENERIC_WRITE},
+        Security::{
+            GetKernelObjectSecurity, GetSecurityDescriptorControl, SetKernelObjectSecurity,
+            SetSecurityDescriptorControl, DACL_SECURITY_INFORMATION,
+            PROTECTED_DACL_SECURITY_INFORMATION, SE_DACL_AUTO_INHERITED, SE_DACL_AUTO_INHERIT_REQ,
+            SE_DACL_PROTECTED,
+        },
+        Storage::FileSystem::{FILE_SHARE_DELETE, WRITE_DAC},
+    };
+
+    // Keep an existing file's access rules, including disabled inheritance.
+    // No other reader can open the staging file while it is being prepared.
+    pub(super) fn replacement(path: &Path) -> io::Result<tempfile::NamedTempFile> {
+        let tmp = tempfile::Builder::new().make_in(path.parent().unwrap(), |p| {
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .access_mode(GENERIC_WRITE | WRITE_DAC)
+                .share_mode(FILE_SHARE_DELETE)
+                .open(p)
+        })?;
+        let source = match fs::File::open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(tmp),
+            Err(error) => return Err(error),
+        };
+        let mut size = 0;
+        // SAFETY: both handles stay live. The first call sizes the aligned
+        // self-relative descriptor, used only after a successful second call.
+        unsafe {
+            let handle = source.as_raw_handle();
+            GetKernelObjectSecurity(
+                handle,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                0,
+                &mut size,
+            );
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER as i32) || size == 0 {
+                return Err(err);
+            }
+            let mut storage = vec![0u64; (size as usize).div_ceil(8)];
+            let descriptor = storage.as_mut_ptr().cast();
+            let mut control = 0;
+            let mut revision = 0;
+            if GetKernelObjectSecurity(
+                handle,
+                DACL_SECURITY_INFORMATION,
+                descriptor,
+                size,
+                &mut size,
+            ) == 0
+                || GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            // Windows retains the auto-inherited flag only when both bits are set.
+            if control & SE_DACL_AUTO_INHERITED != 0
+                && SetSecurityDescriptorControl(
+                    descriptor,
+                    SE_DACL_AUTO_INHERIT_REQ,
+                    SE_DACL_AUTO_INHERIT_REQ,
+                ) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            let mut flags = DACL_SECURITY_INFORMATION;
+            if control & SE_DACL_PROTECTED != 0 {
+                flags |= PROTECTED_DACL_SECURITY_INFORMATION;
+            }
+            if SetKernelObjectSecurity(tmp.as_file().as_raw_handle(), flags, descriptor) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(tmp)
+    }
+
+    #[test]
+    fn replacement_preserves_protected_account_permissions() {
+        use std::{os::windows::process::CommandExt, process::Command};
+        let _home = crate::auth::test_support::TestHome::new();
+        let store = super::AccountsStore::default();
+        super::save_accounts(&store).unwrap();
+        let path = super::get_accounts_file().unwrap();
+        let acl = |protect: bool| {
+            let output = Command::new("powershell.exe")
+                .creation_flags(0x08000000)
+                .env("STORE_TEST_PATH", &path)
+                .env("PROTECT", if protect { "1" } else { "0" })
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    r#"
+                $ErrorActionPreference = 'Stop'
+                $p = $env:STORE_TEST_PATH
+                if ($env:PROTECT -eq '1') {
+                    $acl = [System.IO.File]::GetAccessControl($p)
+                    $acl.SetAccessRuleProtection($true, $true)
+                    [System.IO.File]::SetAccessControl($p, $acl)
+                }
+                $acl = [System.IO.File]::GetAccessControl($p)
+                if (!$acl.AreAccessRulesProtected) { throw 'Inheritance enabled' }
+                $acl.GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]::Access)
+                "#,
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output.stdout
+        };
+        let before = acl(true);
+        super::save_accounts(&store).unwrap();
+        assert!(
+            before == acl(false),
+            "Changed the protected access control list"
+        );
     }
 }
 
@@ -406,6 +542,20 @@ pub fn update_account_chatgpt_tokens(
     let updated = account.clone();
     writer.save(&store)?;
     Ok(updated)
+}
+
+// Scanning is cheaper for short lists. Index larger lists once per menu rebuild
+// without cloning account IDs or keeping a cache across mask changes.
+pub(crate) fn mask_lookup(ids: &[String]) -> impl Fn(&str) -> bool + '_ {
+    let index = (ids.len() > 32).then(|| {
+        ids.iter()
+            .map(String::as_str)
+            .collect::<std::collections::HashSet<_>>()
+    });
+    move |id| match &index {
+        Some(set) => set.contains(id),
+        None => ids.iter().any(|masked| masked == id),
+    }
 }
 
 /// Get the list of masked account IDs
