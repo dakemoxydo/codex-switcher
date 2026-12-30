@@ -48,10 +48,14 @@ export function getResetCreditsDisplayCount(
 // Queue their independent credit checks instead of causing lock contention.
 let resetCreditsQueue: Promise<void> = Promise.resolve();
 
-export function queueResetCreditsCheck<T>(request: () => Promise<T>): Promise<T> {
+export function queueResetCreditsCheck<T>(
+  request: () => Promise<T>,
+  isCurrent: () => boolean = () => true,
+): Promise<T | undefined> {
   // The backend GET has a 20s timeout. Never retry OAuth error strings that
   // are not emitted by upstream, and let a failed check release the queue.
-  const next = resetCreditsQueue.then(request);
+  // Search can unmount cards while other accounts are still waiting for OAuth.
+  const next = resetCreditsQueue.then(() => isCurrent() ? request() : undefined);
   resetCreditsQueue = next.then(
     () => undefined,
     () => undefined,
