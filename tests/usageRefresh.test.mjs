@@ -46,7 +46,7 @@ function mount(t, count = 2, desktop = false) {
           preview: args.preview.onmessage, succeed: resolve, fail: () => reject(Error("dropped")),
         }));
       }
-      if (command !== "get_usage" || !args.deferTray) throw Error(command);
+      if (command !== "get_usage" || !args.dashboard) throw Error(command);
       return new Promise((resolve, reject) => requests.push({
         id: args.accountId,
         succeed: value => resolve({ account_id: args.accountId, value }),
@@ -133,8 +133,8 @@ test("unmount before the initial list resolves starts no usage work", async t =>
   assert.equal(requests.length, 0);
 });
 
-test("desktop only reports the newest single-account result to the tray", async t => {
-  const { requests, reports, hook, accounts } = mount(t, 1, true);
+test("desktop never replays delayed readings back into the native cache", async t => {
+  const { requests, reports, hook, accounts, rows } = mount(t, 1, true);
   await settle();
   const single = hook.refreshSingleUsage("0");
   requests[1].succeed("fresh");
@@ -147,7 +147,8 @@ test("desktop only reports the newest single-account result to the tray", async 
   await latest;
   requests[2].succeed("late");
   await stale;
-  assert.deepEqual(reports.map(group => group.map(r => r.value)), [["fresh"], ["newest"]]);
+  assert.equal(rows.current[0].usage.value, "newest");
+  assert.deepEqual(reports, []);
 });
 
 test("a failed single read clears loading and allows polling to recover", async t => {
@@ -196,5 +197,6 @@ test("late desktop batch cannot replace a newer single reading or report it to t
   await settle();
   bulk.preview(old);
   assert.equal(rows.current[0].usage.value, "current");
-  assert.deepEqual(reports.flat().map(r => r.value), ["current", "other"]);
+  assert.equal(rows.current[1].usage.value, "other");
+  assert.deepEqual(reports, []);
 });

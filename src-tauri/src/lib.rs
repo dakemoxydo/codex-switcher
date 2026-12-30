@@ -27,7 +27,7 @@ use commands::{
     provider_get_usage, provider_import_current, provider_import_file, provider_kill_processes,
     provider_list_accounts, provider_open_app, provider_rename_account, provider_switch_account,
     provider_warmup_account, provider_warmup_all_accounts, quit_app, refresh_account_metadata,
-    refresh_all_accounts_usage, rename_account, report_usage, resume_codex_session_recovery,
+    refresh_all_accounts_usage, rename_account, resume_codex_session_recovery,
     set_auto_warmup_config, set_dock_display_mode, set_masked_account_ids, start_login,
     switch_account, warmup_account, warmup_all_accounts,
 };
@@ -123,7 +123,6 @@ pub fn run() {
             hide_tray_window,
             open_main_window,
             quit_app,
-            report_usage,
             get_dock_display_mode,
             set_dock_display_mode,
             complete_close_behavior,

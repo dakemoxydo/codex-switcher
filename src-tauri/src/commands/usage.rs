@@ -45,32 +45,37 @@ pub async fn fetch_usage(account_id: &str) -> Result<UsageInfo, String> {
 pub async fn get_usage(
     app: tauri::AppHandle,
     account_id: String,
-    defer_tray: Option<bool>,
+    dashboard: Option<bool>,
 ) -> Result<UsageInfo, String> {
-    let usage = fetch_usage(&account_id).await?;
-
-    // The dashboard reports only readings still current when its refresh settles.
-    // Other callers, including the tray popup, need the immediate update.
     #[cfg(desktop)]
-    if defer_tray != Some(true) {
-        crate::tray::ingest_usage(&app, vec![usage.clone()]);
+    let poll = crate::tray::UsagePoll::begin([account_id.as_str()], dashboard == Some(true));
+    let usage = fetch_usage(&account_id).await?;
+    #[cfg(desktop)]
+    if poll.record(&usage) {
+        crate::tray::refresh(&app);
     }
     #[cfg(not(desktop))]
-    let _ = (app, defer_tray);
-
+    let _ = (app, dashboard);
     Ok(usage)
 }
 
 /// Desktop bulk refresh. Return the complete batch even if the webview misses
-/// a preview. The dashboard reports its final, still-current readings to the tray.
+/// a preview. Only trigger one menu rebuild per batch.
 #[tauri::command]
 pub async fn get_usage_batch(
+    app: tauri::AppHandle,
     account_ids: Vec<String>,
     preview: tauri::ipc::Channel<UsageInfo>,
 ) -> Vec<UsageInfo> {
+    #[cfg(desktop)]
+    let poll = crate::tray::UsagePoll::begin(account_ids.iter().map(String::as_str), true);
     let accounts = super::usage_accounts::usage_accounts(account_ids);
     let mut pending = stream::iter(accounts)
         .map(|(id, account)| async move {
+            #[cfg(desktop)]
+            if !poll.owns_dashboard(&id) {
+                return UsageInfo::error(id, "Usage refresh superseded".into());
+            }
             match account {
                 Ok(account) => get_account_usage(&account)
                     .await
@@ -83,12 +88,18 @@ pub async fn get_usage_batch(
     let mut results = Vec::new();
     let mut previews = 0;
     while let Some(usage) = pending.next().await {
+        #[cfg(desktop)]
+        poll.record(&usage);
         if usage.error.is_none() && previews < 10 {
             let _ = preview.send(usage.clone());
             previews += 1;
         }
         results.push(usage);
     }
+    #[cfg(desktop)]
+    crate::tray::refresh(&app);
+    #[cfg(not(desktop))]
+    let _ = app;
     results
 }
 

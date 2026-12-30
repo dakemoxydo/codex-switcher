@@ -148,29 +148,17 @@ async fn get_usage_with_chatgpt_auth(account: &StoredAccount) -> Result<UsageInf
     // 403 is a Cloudflare challenge or permissions error; refreshing the token
     // would burn the refresh token unnecessarily (refresh_token_reused error).
     if response.status() == StatusCode::UNAUTHORIZED {
-        println!(
-            "[Usage] Unauthorized for account {}, refreshing token and retrying once",
-            fresh_account.name
-        );
+        println!("[Usage] Unauthorized, refreshing token and retrying once");
         let refreshed_account = refresh_chatgpt_tokens(&fresh_account).await?;
         let (retry_token, retry_account_id) = extract_chatgpt_auth(&refreshed_account)?;
         let retry_response = send_chatgpt_usage_request(retry_token, retry_account_id).await?;
-        return parse_usage_response(
-            &refreshed_account.id,
-            &refreshed_account.name,
-            retry_response,
-        )
-        .await;
+        return parse_usage_response(&refreshed_account.id, retry_response).await;
     }
 
-    parse_usage_response(&fresh_account.id, &fresh_account.name, response).await
+    parse_usage_response(&fresh_account.id, response).await
 }
 
-async fn parse_usage_response(
-    account_id: &str,
-    account_name: &str,
-    response: reqwest::Response,
-) -> Result<UsageInfo> {
+async fn parse_usage_response(account_id: &str, response: reqwest::Response) -> Result<UsageInfo> {
     let status = response.status();
 
     if !status.is_success() {
@@ -189,7 +177,6 @@ async fn parse_usage_response(
         serde_json::from_str(&body_text).context("Failed to parse usage response")?;
 
     let usage = convert_payload_to_usage_info(account_id, payload);
-    println!("[Usage] Refreshed account: {account_name}");
 
     Ok(usage)
 }

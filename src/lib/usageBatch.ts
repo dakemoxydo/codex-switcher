@@ -1,7 +1,7 @@
 import type { UsageInfo } from "../types";
 
 // One early snapshot for the dashboard, then a final update for the remaining
-// rows. Reporting to the tray rebuilds its menu, so keep that to one call.
+// rows. The native poller records each reading at receipt.
 export function createUsageBatch(
   ids: Set<string>,
   owners: Map<string, symbol>,
@@ -44,14 +44,9 @@ export function createUsageBatch(
       signal?.removeEventListener("abort", cancelPreview);
       cancelPreview();
       flush();
-      const tray: UsageInfo[] = [];
       for (const id of ids) {
-        if (owners.get(id) !== owner) continue;
-        owners.delete(id);
-        const usage = results.get(id);
-        if (usage) tray.push(usage);
+        if (owns(id)) owners.delete(id);
       }
-      return tray;
     },
   };
 }

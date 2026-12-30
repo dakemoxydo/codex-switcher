@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager, Runtime};
 
 use crate::{
     auth::{load_app_settings, save_app_settings},
-    types::{DockDisplayMode, TrayApp, TrayDisplayMode, TrayTitle, UsageInfo},
+    types::{DockDisplayMode, TrayApp, TrayDisplayMode, TrayTitle},
 };
 
 /// Label of the borderless tray popup window.
@@ -23,16 +23,6 @@ static CLOSE_BEHAVIOR_PROMPT_ACKED: AtomicU64 = AtomicU64::new(0);
 #[serde(rename_all = "camelCase")]
 pub struct CloseBehaviorRequestedPayload {
     pub request_id: u64,
-}
-
-/// Receive the main app's polled usage so the tray menu can show remaining quota
-/// without doing its own fetching. The main window is the single usage poller.
-#[tauri::command]
-pub fn report_usage(app: AppHandle, usages: Vec<UsageInfo>) {
-    #[cfg(desktop)]
-    crate::tray::ingest_usage(&app, usages);
-    #[cfg(not(desktop))]
-    let _ = (app, usages);
 }
 
 /// Hide the tray popup window (called by the tray UI after an action).

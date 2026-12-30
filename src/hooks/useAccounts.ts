@@ -44,12 +44,6 @@ export function useAccounts() {
     []
   );
 
-  // Push freshly polled usage down to the tray (single poller feeds the tray menu).
-  const reportUsageToTray = useCallback((usages: UsageInfo[]) => {
-    if (!isTauriRuntime() || usages.length === 0) return;
-    void invokeBackend("report_usage", { usages }).catch(() => {});
-  }, []);
-
   const runWithConcurrency = useCallback(
     async <T,>(
       items: T[],
@@ -208,7 +202,7 @@ export function useAccounts() {
               try {
                 if (!batch.owns(account.id)) return;
                 const usage = await invokeBackend<UsageInfo>("get_usage", {
-                  deferTray: true,
+                  dashboard: true,
                   accountId: account.id,
                 });
                 batch.add(account.id, usage);
@@ -225,7 +219,7 @@ export function useAccounts() {
           );
         }
 
-        reportUsageToTray(batch.finish());
+        batch.finish();
         await metadataPromise;
       } catch (err) {
         console.error("Failed to refresh usage:", err);
@@ -236,7 +230,6 @@ export function useAccounts() {
       buildUsageError,
       maxConcurrentUsageRequests,
       refreshMetadata,
-      reportUsageToTray,
       runWithConcurrency,
     ]
   );
@@ -248,7 +241,7 @@ export function useAccounts() {
     if (lifecycle.current.signal.aborted) {
       return buildUsageError(accountId, "Usage refresh cancelled", null);
     }
-    // Newer reads supersede pending responses, including the tray report.
+    // Newer reads supersede pending responses, including late previews.
     const owner = Symbol();
     usageOwners.current.set(accountId, owner);
     try {
@@ -262,7 +255,7 @@ export function useAccounts() {
           a.id === accountId ? { ...a, usageLoading: true } : a
         )
       );
-      const usage = await invokeBackend<UsageInfo>("get_usage", { accountId, deferTray: true });
+      const usage = await invokeBackend<UsageInfo>("get_usage", { accountId, dashboard: true });
       // The warm-up caller must not act on a superseded reading either.
       if (usageOwners.current.get(accountId) !== owner) {
         return buildUsageError(accountId, "Usage refresh superseded", account?.plan_type ?? null);
@@ -272,7 +265,6 @@ export function useAccounts() {
           a.id === accountId ? { ...a, usage, usageLoading: false } : a
         )
       );
-      reportUsageToTray([usage]);
       await metadataPromise;
       return usageOwners.current.get(accountId) === owner
         ? usage
@@ -296,7 +288,7 @@ export function useAccounts() {
     } finally {
       if (usageOwners.current.get(accountId) === owner) usageOwners.current.delete(accountId);
     }
-  }, [buildUsageError, refreshMetadata, reportUsageToTray]);
+  }, [buildUsageError, refreshMetadata]);
 
   const warmupAccount = useCallback(async (accountId: string) => {
     try {
@@ -474,7 +466,7 @@ export function useAccounts() {
     try {
       await invokeBackend("set_masked_account_ids", { ids });
     } catch (err) {
-      console.error("Failed to save masked account IDs:", err);
+      setError("Could not save account visibility. Check the tray before sharing your screen.");
     }
   }, []);
 

@@ -1242,6 +1242,9 @@ fn is_usage_limit_error(error: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
+    // These scenarios share one process-wide queue of pending recoveries.
+    static QUEUE_TEST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[test]
     fn checks_recent_rollouts_newest_first_before_selecting_candidates() {
         let _fixture = crate::auth::test_support::TestHome::new();
@@ -1565,6 +1568,7 @@ mod tests {
 
     #[tokio::test]
     async fn mismatched_account_discards_pending_sessions_without_blocking_reopen() {
+        let _queue = QUEUE_TEST.lock().await;
         let _fixture = crate::auth::test_support::TestHome::new();
         let home = crate::auth::get_codex_home().unwrap();
         let session = super::StoppedSession {
@@ -2346,6 +2350,7 @@ mod tests {
 
     #[tokio::test]
     async fn snapshot_filters_old_invalid_and_completed_logs_and_cancel_is_one_shot() {
+        let _queue = QUEUE_TEST.lock().await;
         use std::io::Write;
         let _fixture = crate::auth::test_support::TestHome::new();
         let root = crate::auth::get_codex_home()

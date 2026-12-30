@@ -15,12 +15,11 @@ export async function invokeBackend<T>(
     return invoke<T>(command, args);
   }
 
+  // The LAN server serializes commands. Provider deadlines start after dequeue.
   const response = await fetch(`/api/invoke/${command}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(args ?? {}),
-    // Bound a stalled LAN connection independently of the provider timeout.
-    signal: command === "get_usage" ? AbortSignal.timeout?.(60_000) : undefined,
   });
 
   const payload = await readJsonResponse(response);

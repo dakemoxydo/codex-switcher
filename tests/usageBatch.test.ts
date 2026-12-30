@@ -19,7 +19,7 @@ test("publish once before a dropped connection settles, then only the remaining 
   t.mock.timers.tick(1000);
   assert.equal(updates.length, 1);
   batch.add("d", reading("d", "disconnected"));
-  assert.equal(batch.finish().length, 4);
+  batch.finish();
   assert.deepEqual(updates.map(rows => [...rows.keys()]), [["a", "b"], ["c", "d"]]);
   assert.equal(updates[1].get("d")?.error, "disconnected");
   assert.equal(owners.size, 0);
@@ -36,19 +36,22 @@ test("fast batches cancel the early update", (t) => {
   assert.deepEqual(updates, [2]);
 });
 
-test("superseded reads cannot overwrite the dashboard or tray", (t) => {
+test("superseded reads cannot overwrite the dashboard", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const owners = new Map<string, symbol>();
   const batch = createUsageBatch(new Set(["a", "b"]), owners, () => assert.fail("stale update"));
   batch.add("a", reading("a"));
-  const newer = createUsageBatch(new Set(["a"]), owners, () => {});
+  const updates: UsageInfo[] = [];
+  const newer = createUsageBatch(new Set(["a"]), owners, rows => updates.push(...rows.values()));
   owners.delete("b");
   t.mock.timers.tick(100);
   batch.add("b", reading("b"));
-  assert.deepEqual(batch.finish(), []);
+  batch.finish();
+  assert.deepEqual(updates, []);
   const fresh = reading("a");
   newer.add("a", fresh);
-  assert.deepEqual(newer.finish(), [fresh]);
+  newer.finish();
+  assert.deepEqual(updates, [fresh]);
   assert.equal(owners.size, 0);
 });
 

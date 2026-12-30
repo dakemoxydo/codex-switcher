@@ -472,21 +472,27 @@ mod scheduler {
 
             let usage = match recent_usage(&account.id) {
                 Some(usage) => usage,
-                None => match get_account_usage(&account).await {
-                    Ok(usage) => {
-                        // Feeds the tray labels and RECENT_USAGE.
-                        crate::tray::ingest_usage(app, vec![usage.clone()]);
-                        usage
+                None => {
+                    let poll = crate::tray::UsagePoll::begin([account.id.as_str()], false);
+                    match get_account_usage(&account).await {
+                        Ok(usage) => {
+                            // Feeds the tray labels and RECENT_USAGE.
+                            if !poll.record(&usage) {
+                                continue;
+                            }
+                            crate::tray::refresh(app);
+                            usage
+                        }
+                        Err(error) => {
+                            back_off(
+                                &account.id,
+                                &account.name,
+                                &format!("Usage check failed: {error}"),
+                            );
+                            continue;
+                        }
                     }
-                    Err(error) => {
-                        back_off(
-                            &account.id,
-                            &account.name,
-                            &format!("Usage check failed: {error}"),
-                        );
-                        continue;
-                    }
-                },
+                }
             };
             if let Some(error) = &usage.error {
                 back_off(

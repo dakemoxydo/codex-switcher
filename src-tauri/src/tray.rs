@@ -28,7 +28,14 @@ use crate::{
     types::{AccountsStore, TrayApp, TrayDisplayMode, TrayLimits, TrayTitle, UsageInfo},
 };
 
-static TRAY_USAGE: LazyLock<Mutex<HashMap<String, UsageInfo>>> =
+#[derive(Default)]
+struct TrayReading {
+    latest: u64,
+    dashboard: u64,
+    value: Option<UsageInfo>,
+}
+
+static TRAY_USAGE: LazyLock<Mutex<HashMap<String, TrayReading>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Whether the title includes Antigravity.
 static IS_ANTIGRAVITY_SHOWN: AtomicBool = AtomicBool::new(false);
@@ -230,15 +237,48 @@ fn watch_system_theme<R: Runtime>(app: AppHandle<R>) {
     });
 }
 
-/// Store usage reported by the main app and refresh the native menu labels.
-pub fn ingest_usage<R: Runtime>(app: &AppHandle<R>, usages: Vec<UsageInfo>) {
-    if let Ok(mut cache) = TRAY_USAGE.lock() {
-        for usage in usages {
-            crate::auto_warmup::observe_usage(&usage);
-            cache.insert(usage.account_id.clone(), usage);
+/// Order requests at dispatch across the dashboard, popup and background
+/// pollers. Delayed responses must never overwrite a newer observation.
+#[derive(Clone, Copy)]
+pub(crate) struct UsagePoll(u64);
+
+impl UsagePoll {
+    pub(crate) fn begin<'a>(ids: impl IntoIterator<Item = &'a str>, dashboard: bool) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let mut cache = TRAY_USAGE.lock().unwrap_or_else(|e| e.into_inner());
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+        for id in ids {
+            let entry = cache.entry(id.to_owned()).or_default();
+            entry.latest = seq;
+            if dashboard {
+                entry.dashboard = seq;
+            }
         }
+        Self(seq)
     }
-    refresh_menu(app);
+
+    pub(crate) fn owns_dashboard(self, id: &str) -> bool {
+        TRAY_USAGE
+            .lock()
+            .is_ok_and(|cache| cache.get(id).is_some_and(|row| row.dashboard == self.0))
+    }
+
+    // Observe at receipt, even when other accounts in this batch are slow.
+    // Rebuilding the OS menu can wait until the entire batch has settled.
+    pub(crate) fn record(self, usage: &UsageInfo) -> bool {
+        let Ok(mut cache) = TRAY_USAGE.lock() else {
+            return false;
+        };
+        let Some(row) = cache.get_mut(&usage.account_id) else {
+            return false;
+        };
+        if row.latest != self.0 {
+            return false;
+        }
+        crate::auto_warmup::observe_usage(usage);
+        row.value = Some(usage.clone());
+        true
+    }
 }
 
 /// Claude Desktop's account counts, else the one in the terminal, as in the windows.
@@ -604,7 +644,7 @@ fn codex_in_use(active_account_id: Option<&str>) -> InUse {
         TRAY_USAGE
             .lock()
             .ok()
-            .and_then(|cache| cache.get(active_account_id).cloned()),
+            .and_then(|cache| cache.get(active_account_id)?.value.clone()),
     )
 }
 
@@ -761,7 +801,7 @@ fn usage_suffix(account_id: &str) -> String {
     let Ok(cache) = TRAY_USAGE.lock() else {
         return String::new();
     };
-    let Some(usage) = cache.get(account_id) else {
+    let Some(usage) = cache.get(account_id).and_then(|row| row.value.as_ref()) else {
         return String::new();
     };
     if usage.error.is_some() {
@@ -848,9 +888,11 @@ fn poll_active_account_usage<R: Runtime>(app: AppHandle<R>) {
             .and_then(|id| get_account(&id).ok().flatten());
 
         if let Some(account) = account {
+            let poll = UsagePoll::begin([account.id.as_str()], false);
             match tauri::async_runtime::block_on(get_account_usage(&account)) {
                 // Keep the last known title on transient fetch errors.
-                Ok(usage) => ingest_usage(&app, vec![usage]),
+                Ok(usage) if poll.record(&usage) => refresh_menu(&app),
+                Ok(_) => {}
                 Err(error) => eprintln!("Failed to poll usage for tray title: {error}"),
             }
         }
@@ -938,10 +980,7 @@ fn poll_account_metadata<R: Runtime>(app: AppHandle<R>) {
             if tauri::async_runtime::block_on(crate::commands::refresh_account_metadata(account.id))
                 .is_err()
             {
-                eprintln!(
-                    "[Account] Failed to refresh subscription metadata for: {}",
-                    account.name
-                );
+                eprintln!("[Account] Failed to refresh subscription metadata");
             }
         }
 
@@ -954,6 +993,30 @@ fn poll_account_metadata<R: Runtime>(app: AppHandle<R>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn newer_popup_and_dashboard_polls_supersede_delayed_batch_results() {
+        let ids = (0..11)
+            .map(|_| uuid::Uuid::new_v4().to_string())
+            .collect::<Vec<_>>();
+        let batch = UsagePoll::begin(ids.iter().map(String::as_str), true);
+        let popup = UsagePoll::begin([ids[0].as_str()], false);
+        let single = UsagePoll::begin([ids[10].as_str()], true);
+        assert!(batch.owns_dashboard(&ids[0]));
+        assert!(!batch.owns_dashboard(&ids[10]));
+        assert!(single.owns_dashboard(&ids[10]));
+        let fresh = UsageInfo::error(ids[0].clone(), "new".into());
+        assert!(popup.record(&fresh));
+        assert!(!batch.record(&UsageInfo::error(ids[0].clone(), "old".into())));
+        assert_eq!(
+            codex_in_use(Some(&ids[0]))
+                .flatten()
+                .unwrap()
+                .error
+                .as_deref(),
+            Some("new")
+        );
+    }
 
     #[test]
     fn themed_tray_icon_preserves_shape_and_switches_to_white() {
