@@ -1138,24 +1138,51 @@ enum QuotaTurn {
 }
 
 fn quota_stopped_turn(path: &Path) -> Option<QuotaTurn> {
-    let file = fs::File::open(path).ok()?;
+    let mut file = fs::File::open(path).ok()?;
+    const TAIL: u64 = 16 * 1024;
+    if let Some(len) = file
+        .metadata()
+        .ok()
+        .map(|m| m.len())
+        .filter(|&n| n >= 512 * 1024)
+    {
+        // A tail can only rule recovery out. Assume the omitted prefix ended in
+        // a quota failure. A later reset clears it regardless of turn attribution.
+        // Invalid UTF-8 or an unreadable prefix would likewise mean no recovery.
+        file.seek(SeekFrom::Start(len - TAIL)).ok()?;
+        let mut bytes = Vec::with_capacity(TAIL as usize + 1);
+        (&mut file).take(TAIL + 1).read_to_end(&mut bytes).ok()?;
+        if bytes.len() == TAIL as usize {
+            // Discard the first, possibly partial record (including split UTF-8).
+            if let Some(start) = bytes.iter().position(|&b| b == b'\n') {
+                let tail = std::str::from_utf8(&bytes[start + 1..]).ok()?;
+                if quota_stopped_turn_lines(tail.lines().map(str::to_owned), true).is_none() {
+                    return None;
+                }
+            }
+        }
+        // Confirm every possible recovery against the entire log, including
+        // goal attribution, read errors and any record spanning the boundary.
+        file.rewind().ok()?;
+    }
     let mut read_failed = false;
-    let blocked =
-        quota_stopped_turn_lines(BufReader::new(file).lines().map_while(|line| match line {
+    let blocked = quota_stopped_turn_lines(
+        BufReader::new(file).lines().map_while(|line| match line {
             Ok(line) => Some(line),
             Err(_) => {
                 read_failed = true;
                 None
             }
-        }));
+        }),
+        false,
+    );
     blocked.filter(|_| !read_failed)
 }
 
-fn quota_stopped_turn_lines<I>(lines: I) -> Option<QuotaTurn>
+fn quota_stopped_turn_lines<I>(lines: I, mut quota_stopped: bool) -> Option<QuotaTurn>
 where
     I: IntoIterator<Item = String>,
 {
-    let mut quota_stopped = false;
     let mut turn = QuotaTurn::Ordinary;
     for line in lines {
         let Ok(value) = serde_json::from_str::<Value>(&line) else {
@@ -1334,7 +1361,55 @@ mod tests {
     }
 
     fn has_usage_limit_failure_lines(lines: impl IntoIterator<Item = String>) -> bool {
-        super::quota_stopped_turn_lines(lines).is_some()
+        super::quota_stopped_turn_lines(lines, false).is_some()
+    }
+
+    #[test]
+    fn large_log_tail_can_only_rule_out_quota_recovery() {
+        let _home = crate::auth::test_support::TestHome::new();
+        let root = crate::auth::get_codex_home().unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("large.jsonl");
+        let goal = event(json!({"type":"task_started","turn_attribution":{"turn_trigger":"goal"}}));
+        let failure = quota_failure();
+        let padding = event(json!({"type":"token_count","data":"界".repeat(200_000)}));
+        let complete = event(json!({"type":"task_complete"}));
+        let huge_failure = event(
+            json!({"type":"error","codex_error_info":"usage_limit_exceeded",
+            "message":"x".repeat(32_768)}),
+        );
+        for (log, expected) in [
+            (
+                format!("{goal}\n{padding}\n{failure}"),
+                Some(super::QuotaTurn::Goal),
+            ),
+            (
+                format!("{goal}\n{failure}\n{padding}"),
+                Some(super::QuotaTurn::Goal),
+            ),
+            (
+                format!("{padding}\n{huge_failure}"),
+                Some(super::QuotaTurn::Ordinary),
+            ),
+            (format!("{padding}\n{failure}\n{complete}\n"), None),
+            (format!("{padding}\n{failure}\n{{"), None),
+            (
+                format!("{padding}\n{failure}\n{complete}\n{failure}"),
+                Some(super::QuotaTurn::Ordinary),
+            ),
+            (
+                format!("{goal}\n{{\n{padding}\n{failure}"),
+                Some(super::QuotaTurn::Ordinary),
+            ),
+        ] {
+            std::fs::write(&path, log).unwrap();
+            assert!(super::quota_stopped_turn(&path) == expected);
+        }
+
+        let mut bad = vec![0xff, b'\n'];
+        bad.extend_from_slice(format!("{padding}\n{failure}").as_bytes());
+        std::fs::write(&path, bad).unwrap();
+        assert!(super::quota_stopped_turn(&path).is_none());
     }
 
     #[test]
