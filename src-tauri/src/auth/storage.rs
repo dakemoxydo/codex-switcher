@@ -142,30 +142,41 @@ pub fn save_app_settings(settings: &AppSettings) -> Result<()> {
     Ok(())
 }
 
-/// Save the accounts store to disk
+// Coordinate batch lookups with atomic replacement, including other instances.
+// Release the guard before starting any request.
+pub(crate) fn open_account_lock() -> Result<fs::File> {
+    let dir = get_config_dir()?;
+    fs::create_dir_all(&dir)?;
+    let guard = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join("accounts.lock"))?;
+
+    Ok(guard)
+}
+
+/// Replace the store as one file so even same-size edits change its identity.
 pub fn save_accounts(store: &AccountsStore) -> Result<()> {
+    use std::io::Write;
     let path = get_accounts_file()?;
-
-    // Ensure the config directory exists
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("Failed to create config directory: {}", parent.display()))?;
-    }
-
     let content =
         serde_json::to_string_pretty(store).context("Failed to serialize accounts store")?;
-
-    fs::write(&path, content)
-        .with_context(|| format!("Failed to write accounts file: {}", path.display()))?;
-
-    // Set restrictive permissions on Unix
+    let guard = open_account_lock()?;
+    let mut tmp = tempfile::NamedTempFile::new_in(get_config_dir()?)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let perms = fs::Permissions::from_mode(0o600);
-        fs::set_permissions(&path, perms)?;
+        tmp.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o600))?;
     }
-
+    tmp.write_all(content.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    guard.lock().context("Failed to lock account storage")?;
+    tmp.persist(&path)
+        .map_err(|error| error.error)
+        .with_context(|| format!("Failed to replace accounts file: {}", path.display()))?;
     Ok(())
 }
 

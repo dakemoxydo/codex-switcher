@@ -9,6 +9,7 @@ pub mod provider;
 mod running_recovery;
 pub mod session_recovery;
 pub mod usage;
+mod usage_accounts;
 pub mod window;
 #[cfg(any(windows, test))]
 mod windows_cli;

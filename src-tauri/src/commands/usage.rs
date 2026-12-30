@@ -61,6 +61,37 @@ pub async fn get_usage(
     Ok(usage)
 }
 
+/// Desktop bulk refresh. Return the complete batch even if the webview misses
+/// a preview. The dashboard reports its final, still-current readings to the tray.
+#[tauri::command]
+pub async fn get_usage_batch(
+    account_ids: Vec<String>,
+    preview: tauri::ipc::Channel<UsageInfo>,
+) -> Vec<UsageInfo> {
+    let accounts = super::usage_accounts::usage_accounts(account_ids);
+    let mut pending = stream::iter(accounts)
+        .map(|(id, account)| async move {
+            match account {
+                Ok(account) => get_account_usage(&account)
+                    .await
+                    .unwrap_or_else(|error| UsageInfo::error(id, error.to_string())),
+                Err(error) => UsageInfo::error(id, error),
+            }
+        })
+        .buffer_unordered(10);
+
+    let mut results = Vec::new();
+    let mut previews = 0;
+    while let Some(usage) = pending.next().await {
+        if usage.error.is_none() && previews < 10 {
+            let _ = preview.send(usage.clone());
+            previews += 1;
+        }
+        results.push(usage);
+    }
+    results
+}
+
 /// Refresh account metadata for a specific account.
 /// For ChatGPT accounts this ensures OAuth tokens are valid and pulls live subscription metadata.
 /// For API key accounts this is a no-op.

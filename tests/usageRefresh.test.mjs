@@ -41,6 +41,11 @@ function mount(t, count = 2, desktop = false) {
       if (command === "list_accounts") return accounts;
       if (command === "refresh_account_metadata") return metadataGate ?? {};
       if (command === "report_usage") return reports.push(args.usages);
+      if (command === "get_usage_batch") {
+        return new Promise((resolve, reject) => requests.push({
+          preview: args.preview.onmessage, succeed: resolve, fail: () => reject(Error("dropped")),
+        }));
+      }
       if (command !== "get_usage" || !args.deferTray) throw Error(command);
       return new Promise((resolve, reject) => requests.push({
         id: args.accountId,
@@ -49,10 +54,10 @@ function mount(t, count = 2, desktop = false) {
       }));
     },
   };
-  const modules = { react, "../lib/platform": platform, "../lib/usageBatch.ts": usageBatch };
+  const modules = { "@tauri-apps/api/core": { Channel: class { constructor(cb) { this.onmessage = cb; } } }, react, "../lib/platform": platform, "../lib/usageBatch.ts": usageBatch };
   const hooks = {};
-  new Function("exports", "require", "console", outputText)(
-    hooks, name => modules[name], { error() {}, warn() {} },
+  new Function("exports", "require", "console", "window", outputText)(
+    hooks, name => modules[name], { error() {}, warn() {} }, {},
   );
   const hook = hooks.useAccounts();
   mounted = true;
@@ -175,4 +180,21 @@ test("late metadata cannot return a superseded quota to warmup", async t => {
   gate.resolve({});
   assert.match((await old).error, /superseded/);
   assert.equal(rows.current[0].usage.value, "current");
+});
+
+test("late desktop batch cannot replace a newer single reading or report it to the tray", async t => {
+  const { requests, reports, rows, hook } = mount(t, 2, true);
+  await settle();
+  const bulk = requests[0];
+  const old = { account_id: "0", value: "obsolete" };
+  bulk.preview(old);
+  const single = hook.refreshSingleUsage("0");
+  requests[1].succeed("current");
+  await single;
+  t.mock.timers.tick(100);
+  bulk.succeed([old, { account_id: "1", value: "other" }]);
+  await settle();
+  bulk.preview(old);
+  assert.equal(rows.current[0].usage.value, "current");
+  assert.deepEqual(reports.flat().map(r => r.value), ["current", "other"]);
 });
