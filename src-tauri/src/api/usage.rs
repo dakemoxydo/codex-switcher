@@ -361,12 +361,39 @@ async fn send_chatgpt_usage_request(
     .await
 }
 
+// Keep transport state local to each Tokio runtime. A desktop window and a
+// web server may issue requests at the same time. Credentials stay on requests.
+fn chatgpt_get_client() -> Result<reqwest::Client> {
+    use std::{collections::VecDeque, sync::Mutex};
+    use tokio::runtime::{Handle, Id};
+
+    static POOLS: Mutex<VecDeque<(Id, reqwest::Client)>> = Mutex::new(VecDeque::new());
+    let id = Handle::current().id();
+    let mut pools = POOLS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((_, client)) = pools.iter().find(|(owner, _)| *owner == id) {
+        return Ok(client.clone());
+    }
+
+    let builder = reqwest::Client::builder().pool_max_idle_per_host(10);
+    #[cfg(test)]
+    let builder = builder.no_proxy();
+    let client = builder.build().context("Failed to build usage client")?;
+    // Bound retention when a runtime is replaced.
+    if pools.len() == 2 {
+        pools.pop_front();
+    }
+    pools.push_back((id, client.clone()));
+    Ok(client)
+}
+
 async fn send_chatgpt_get_request(
     url: &str,
     access_token: &str,
     chatgpt_account_id: Option<&str>,
 ) -> Result<reqwest::Response> {
-    let client = reqwest::Client::new();
+    let client = chatgpt_get_client()?;
     let headers = build_chatgpt_headers(access_token, chatgpt_account_id)?;
 
     client
@@ -565,6 +592,75 @@ pub async fn refresh_all_usage(accounts: &[StoredAccount]) -> Vec<UsageInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn usage_pool_separates_account_headers_and_recovers_after_disconnect() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::TcpListener;
+        use tokio::time::{timeout, Duration};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/usage", listener.local_addr().unwrap());
+        let server = async {
+            for group in [
+                vec![("a", Some("one")), ("b", None), ("c", Some("two"))],
+                vec![("d", None)],
+            ] {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut stream = BufReader::new(socket);
+                for (token, account) in group {
+                    let mut headers = Vec::new();
+                    loop {
+                        let mut line = String::new();
+                        assert!(stream.read_line(&mut line).await.unwrap() > 0);
+                        if line == "\r\n" {
+                            break;
+                        }
+                        headers.push(line.trim().to_ascii_lowercase());
+                    }
+                    let values = |prefix: &str| {
+                        headers
+                            .iter()
+                            .filter_map(|line| line.strip_prefix(prefix))
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(values("authorization: bearer "), [token]);
+                    assert_eq!(
+                        values("chatgpt-account-id: "),
+                        account.into_iter().collect::<Vec<_>>()
+                    );
+                    if token == "c" {
+                        break;
+                    } // Drop the socket before replying.
+                    stream
+                        .get_mut()
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                        .await
+                        .unwrap();
+                }
+            }
+        };
+        let client = async {
+            for (token, account) in [
+                ("a", Some("one")),
+                ("b", None),
+                ("c", Some("two")),
+                ("d", None),
+            ] {
+                let response = send_chatgpt_get_request(&url, token, account).await;
+                if token == "c" {
+                    assert!(response.is_err());
+                } else {
+                    assert_eq!(response.unwrap().text().await.unwrap(), "{}");
+                }
+            }
+        };
+        timeout(Duration::from_secs(5), async {
+            tokio::join!(server, client)
+        })
+        .await
+        .unwrap();
+    }
 
     fn rate_limit_window(used_percent: f64, window_seconds: i32) -> RateLimitWindow {
         RateLimitWindow {
