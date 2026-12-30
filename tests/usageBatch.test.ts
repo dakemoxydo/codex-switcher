@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createUsageBatch } from "../src/lib/usageBatch.ts";
+import type { UsageInfo } from "../src/types/index.ts";
+
+const reading = (account_id: string, error: string | null = null) =>
+  ({ account_id, error }) as UsageInfo;
+
+test("publish once before a dropped connection settles, then only the remaining rows", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const updates: ReadonlyMap<string, UsageInfo>[] = [];
+  const owners = new Map<string, symbol>();
+  const batch = createUsageBatch(new Set(["a", "b", "c", "d"]), owners, (rows) => updates.push(rows));
+  batch.add("a", reading("a"));
+  batch.add("b", reading("b"));
+  t.mock.timers.tick(100);
+  assert.equal(updates.length, 1);
+  batch.add("c", reading("c"));
+  t.mock.timers.tick(1000);
+  assert.equal(updates.length, 1);
+  batch.add("d", reading("d", "disconnected"));
+  assert.equal(batch.finish().length, 4);
+  assert.deepEqual(updates.map(rows => [...rows.keys()]), [["a", "b"], ["c", "d"]]);
+  assert.equal(updates[1].get("d")?.error, "disconnected");
+  assert.equal(owners.size, 0);
+});
+
+test("fast batches cancel the early update", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const updates: number[] = [];
+  const batch = createUsageBatch(new Set(["a", "b"]), new Map(), rows => updates.push(rows.size));
+  batch.add("a", reading("a"));
+  batch.add("b", reading("b"));
+  batch.finish();
+  t.mock.timers.tick(1000);
+  assert.deepEqual(updates, [2]);
+});
+
+test("superseded reads cannot overwrite the dashboard or tray", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const owners = new Map<string, symbol>();
+  const batch = createUsageBatch(new Set(["a", "b"]), owners, () => assert.fail("stale update"));
+  batch.add("a", reading("a"));
+  const newer = createUsageBatch(new Set(["a"]), owners, () => {});
+  owners.delete("b");
+  t.mock.timers.tick(100);
+  batch.add("b", reading("b"));
+  assert.deepEqual(batch.finish(), []);
+  const fresh = reading("a");
+  newer.add("a", fresh);
+  assert.deepEqual(newer.finish(), [fresh]);
+  assert.equal(owners.size, 0);
+});
