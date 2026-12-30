@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     LazyLock, Mutex,
@@ -381,6 +381,16 @@ fn position_near_cursor<R: Runtime>(
 // Native menu (the only tray interaction on Linux; right-click on macOS/Windows)
 // ============================================================================
 
+// Scanning is cheaper for short lists. Index larger lists once per menu rebuild
+// without cloning account IDs or keeping a cache across mask changes.
+fn mask_lookup(ids: &[String]) -> impl Fn(&str) -> bool + '_ {
+    let index = (ids.len() > 32).then(|| ids.iter().map(String::as_str).collect::<HashSet<_>>());
+    move |id| match &index {
+        Some(set) => set.contains(id),
+        None => ids.iter().any(|masked| masked == id),
+    }
+}
+
 fn build_menu<R: Runtime>(app: &AppHandle<R>, store: &AccountsStore) -> tauri::Result<Menu<R>> {
     let menu = Menu::new(app)?;
 
@@ -391,11 +401,12 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>, store: &AccountsStore) -> tauri::R
                 .build(app)?,
         )?;
     } else {
+        let is_masked = mask_lookup(&store.masked_account_ids);
         for (index, account) in store.accounts.iter().enumerate() {
             let label = account_menu_label(
                 &account.name,
                 index,
-                store.masked_account_ids.contains(&account.id),
+                is_masked(&account.id),
                 &usage_suffix(&account.id),
             );
             let item = CheckMenuItemBuilder::with_id(account_menu_id(&account.id), label)
@@ -1016,6 +1027,20 @@ mod tests {
     #[test]
     fn account_ids_are_namespaced_for_tray_events() {
         assert_eq!(account_menu_id("abc-123"), "account:abc-123");
+    }
+
+    #[test]
+    fn tray_mask_lookup_matches_exact_ids_for_small_and_large_lists() {
+        for count in [0, 1, 32, 33, 1000] {
+            let ids: Vec<_> = (0..count).map(|i| format!("id-{}", i / 2)).collect();
+            let is_masked = mask_lookup(&ids);
+            for id in &ids {
+                assert!(is_masked(id));
+            }
+            assert!(!is_masked("ID-0"));
+            assert!(!is_masked("id-"));
+            assert!(!is_masked("id-500"));
+        }
     }
 
     #[test]
