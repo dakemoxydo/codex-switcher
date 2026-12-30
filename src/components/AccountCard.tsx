@@ -279,12 +279,14 @@ export function AccountCard({
 
     setResetCreditsLoading(true);
     try {
-      const credits = await queueResetCreditsCheck(() =>
-        invokeBackend<AccountResetCredits>("get_account_reset_credits", {
+      const isCurrentRequest = () => requestId === resetRequestSeq.current;
+      const credits = await queueResetCreditsCheck(
+        () => invokeBackend<AccountResetCredits>("get_account_reset_credits", {
           accountId: account.id,
-        })
+        }),
+        isCurrentRequest,
       );
-      if (requestId !== resetRequestSeq.current) return;
+      if (!isCurrentRequest() || credits === undefined) return;
       setResetCredits(credits);
       setResetCreditsError(false);
       setResetCreditsFailures(0);

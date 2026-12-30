@@ -136,3 +136,24 @@ test("failed upstream checks are never retried implicitly", async () => {
   }), /401/);
   assert.equal(calls, 1);
 });
+
+test("discard checks invalidated while waiting without delaying the current card", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const blocker = queueResetCreditsCheck(() => gate);
+  const started: number[] = [];
+  let generation = 0;
+  const enqueue = (id: number) => queueResetCreditsCheck(async () => {
+    started.push(id);
+    return id;
+  }, () => generation === id);
+
+  const first = enqueue(generation);
+  await Promise.resolve();
+  const current = enqueue(++generation);
+  release();
+  await blocker;
+  assert.equal(await first, undefined);
+  assert.equal(await current, 1);
+  assert.deepEqual(started, [1]);
+});
