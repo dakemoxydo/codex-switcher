@@ -1,3 +1,4 @@
+import { createUsageBatch } from "../lib/usageBatch.ts";
 import { useState, useEffect, useCallback, useRef } from "react";
 import type {
   AccountInfo,
@@ -13,6 +14,7 @@ export function useAccounts() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const accountsRef = useRef<AccountWithUsage[]>([]);
+  const usageOwners = useRef(new Map<string, symbol>());
   const metadataRefreshInFlightRef = useRef(new Set<string>());
   // Orders login starts and cancels, so a late cancel never stops a newer login.
   // Kept here because the login dialog is remounted each time it closes.
@@ -167,7 +169,14 @@ export function useAccounts() {
 
         const accountIds = list.map((account) => account.id);
         const accountIdSet = new Set(accountIds);
-        const usageResults = new Map<string, UsageInfo>();
+        const batch = createUsageBatch(accountIdSet, usageOwners.current, (results) => {
+          setAccounts((prev) =>
+            prev.map((account) => {
+              const usage = results.get(account.id);
+              return usage ? { ...account, usage, usageLoading: false } : account;
+            })
+          );
+        });
 
         setAccounts((prev) =>
           prev.map((account) =>
@@ -184,11 +193,11 @@ export function useAccounts() {
               const usage = await invokeBackend<UsageInfo>("get_usage", {
                 accountId: account.id,
               });
-              usageResults.set(account.id, usage);
+              batch.add(account.id, usage);
             } catch (err) {
               console.error("Failed to refresh usage:", err);
               const message = err instanceof Error ? err.message : String(err);
-              usageResults.set(
+              batch.add(
                 account.id,
                 buildUsageError(account.id, message, account.plan_type ?? null)
               );
@@ -197,19 +206,7 @@ export function useAccounts() {
           maxConcurrentUsageRequests
         );
 
-        setAccounts((prev) =>
-          prev.map((account) => {
-            const usage = usageResults.get(account.id);
-            if (!usage) return account;
-            return {
-              ...account,
-              usage,
-              usageLoading: false,
-            };
-          })
-        );
-
-        reportUsageToTray(Array.from(usageResults.values()));
+        reportUsageToTray(batch.finish());
         await metadataPromise;
       } catch (err) {
         console.error("Failed to refresh usage:", err);
@@ -229,6 +226,9 @@ export function useAccounts() {
     accountId: string,
     options?: { refreshMetadata?: boolean }
   ) => {
+    // Newer reads supersede pending responses, including the tray report.
+    const owner = Symbol();
+    usageOwners.current.set(accountId, owner);
     try {
       const account = accountsRef.current.find((item) => item.id === accountId);
       const metadataPromise = options?.refreshMetadata && account
@@ -241,6 +241,7 @@ export function useAccounts() {
         )
       );
       const usage = await invokeBackend<UsageInfo>("get_usage", { accountId });
+      if (usageOwners.current.get(accountId) !== owner) return usage;
       setAccounts((prev) =>
         prev.map((a) =>
           a.id === accountId ? { ...a, usage, usageLoading: false } : a
@@ -250,6 +251,7 @@ export function useAccounts() {
       await metadataPromise;
       return usage;
     } catch (err) {
+      if (usageOwners.current.get(accountId) !== owner) throw err;
       console.error("Failed to refresh single usage:", err);
       const message = err instanceof Error ? err.message : String(err);
       setAccounts((prev) =>
@@ -264,6 +266,8 @@ export function useAccounts() {
         )
       );
       throw err;
+    } finally {
+      if (usageOwners.current.get(accountId) === owner) usageOwners.current.delete(accountId);
     }
   }, [buildUsageError, refreshMetadata, reportUsageToTray]);
 
@@ -464,7 +468,9 @@ export function useAccounts() {
     
     // Auto-refresh usage every 60 seconds (same as official Codex CLI)
     const usageInterval = setInterval(() => {
-      refreshUsage().catch(() => {});
+      // A slow batch may span several polling intervals. Let it finish.
+      const idle = accountsRef.current.filter((a) => !usageOwners.current.has(a.id));
+      refreshUsage(idle).catch(() => {});
     }, 60000);
 
     const metadataInterval = !isTauriRuntime()
