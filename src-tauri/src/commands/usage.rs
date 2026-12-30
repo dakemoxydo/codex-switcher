@@ -42,14 +42,23 @@ pub async fn fetch_usage(account_id: &str) -> Result<UsageInfo, String> {
 
 /// Get usage info for a specific account
 #[tauri::command]
-pub async fn get_usage(app: tauri::AppHandle, account_id: String) -> Result<UsageInfo, String> {
+pub async fn get_usage(
+    app: tauri::AppHandle,
+    account_id: String,
+    defer_tray: Option<bool>,
+) -> Result<UsageInfo, String> {
     let usage = fetch_usage(&account_id).await?;
 
-    // Keep the tray menu/title in sync with whichever UI fetched fresh usage.
+    // The dashboard reports only readings still current when its refresh settles.
+    // Other callers, including the tray popup, need the immediate update.
     #[cfg(desktop)]
-    crate::tray::ingest_usage(&app, vec![usage.clone()]);
+    if defer_tray == Some(true) {
+        crate::auto_warmup::observe_usage(&usage);
+    } else {
+        crate::tray::ingest_usage(&app, vec![usage.clone()]);
+    }
     #[cfg(not(desktop))]
-    let _ = app;
+    let _ = (app, defer_tray);
 
     Ok(usage)
 }
