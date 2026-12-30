@@ -6,12 +6,17 @@ export function createUsageBatch(
   ids: Set<string>,
   owners: Map<string, symbol>,
   publish: (results: ReadonlyMap<string, UsageInfo>) => void,
+  signal?: AbortSignal,
 ) {
   const owner = Symbol();
   for (const id of ids) owners.set(id, owner);
   const results = new Map<string, UsageInfo>();
   const published = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const owns = (id: string) => owners.get(id) === owner;
+  const cancelPreview = () => clearTimeout(timer);
+  signal?.addEventListener("abort", cancelPreview, { once: true });
 
   function flush() {
     // React may run the updater later, after more responses arrive.
@@ -26,7 +31,9 @@ export function createUsageBatch(
   }
 
   return {
+    owns,
     add(id: string, usage: UsageInfo) {
+      if (!owns(id)) return;
       results.set(id, usage);
       // Let fast peers finish together and skip the preview for fast batches.
       if (timer === undefined && !usage.error && results.size < ids.size) {
@@ -34,7 +41,8 @@ export function createUsageBatch(
       }
     },
     finish() {
-      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancelPreview);
+      cancelPreview();
       flush();
       const tray: UsageInfo[] = [];
       for (const id of ids) {

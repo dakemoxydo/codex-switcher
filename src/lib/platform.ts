@@ -19,6 +19,8 @@ export async function invokeBackend<T>(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(args ?? {}),
+    // Bound a stalled LAN connection independently of the provider timeout.
+    signal: command === "get_usage" ? AbortSignal.timeout?.(60_000) : undefined,
   });
 
   const payload = await readJsonResponse(response);

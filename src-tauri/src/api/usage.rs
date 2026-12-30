@@ -396,6 +396,8 @@ async fn send_chatgpt_get_request(
 
     client
         .get(url)
+        // A stalled quota or metadata response must eventually release its polling slot.
+        .timeout(std::time::Duration::from_secs(60))
         .headers(headers)
         .send()
         .await
