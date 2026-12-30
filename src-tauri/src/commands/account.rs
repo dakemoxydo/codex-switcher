@@ -3,8 +3,8 @@
 use crate::auth::{
     add_account, create_chatgpt_account_from_refresh_token, ensure_chatgpt_tokens_fresh_locked,
     get_active_account, import_from_auth_json, import_from_auth_json_contents, load_accounts,
-    read_current_auth, remove_account, set_active_account, switch_to_account,
-    sync_active_account_tokens, touch_account, AccountWrite, AUTH_OPERATION_LOCK,
+    read_current_auth, remove_account, switch_to_account, sync_active_account_tokens, AccountWrite,
+    AUTH_OPERATION_LOCK,
 };
 use crate::types::{
     parse_chatgpt_id_token_claims, AccountInfo, AccountsStore, AuthData, AuthDotJson,
@@ -286,16 +286,12 @@ async fn switch_account_checked(
         .await
         .map_err(|e| e.to_string())?;
 
-    // Write to ~/.codex/auth.json
-    switch_to_account(&account).map_err(|e| e.to_string())?;
-
-    // A repeated switch repairs auth.json without changing the active ID.
-    if !already_active {
-        set_active_account(account_id).map_err(|e| e.to_string())?;
-    }
-
-    // Update last_used_at
-    touch_account(account_id).map_err(|e| e.to_string())?;
+    commit_verified_switch(
+        &account,
+        store.active_account_id.as_deref(),
+        expected_active_id.is_some(),
+    )
+    .map_err(|e| e.to_string())?;
 
     // Restart only positively identified IDE app-server helpers after switching.
     // Never terminate an interactive Codex CLI process, on either platform.
@@ -319,6 +315,44 @@ async fn switch_account_checked(
     }
 
     Ok(())
+}
+
+// Network I/O runs without the file lock. Revalidate under that lock before
+// touching live credentials, and commit both store fields in a single write.
+fn commit_verified_switch(
+    account: &StoredAccount,
+    previous: Option<&str>,
+    automatic: bool,
+) -> anyhow::Result<()> {
+    let (writer, mut latest) = AccountWrite::begin()?;
+    if latest.active_account_id.as_deref() != previous {
+        anyhow::bail!("Active account changed during switch. Please retry.");
+    }
+    if automatic {
+        let live = read_current_auth()?;
+        let source = latest
+            .accounts
+            .iter()
+            .find(|row| Some(row.id.as_str()) == previous);
+        if !source
+            .zip(live.as_ref())
+            .is_some_and(|(row, auth)| live_auth_matches_account(row, auth))
+        {
+            anyhow::bail!("Live login changed during automatic switch.");
+        }
+    }
+    let target = latest
+        .accounts
+        .iter_mut()
+        .find(|row| row.id == account.id)
+        .context("Account was removed during switch")?;
+    if target.auth_data != account.auth_data {
+        anyhow::bail!("Account credentials changed during switch. Please retry.");
+    }
+    target.last_used_at = Some(chrono::Utc::now());
+    latest.active_account_id = Some(account.id.clone());
+    switch_to_account(target)?;
+    writer.save(&latest)
 }
 
 /// Remove an account
@@ -879,6 +913,44 @@ pub async fn set_masked_account_ids(app: tauri::AppHandle, ids: Vec<String>) -> 
 
 #[cfg(test)]
 mod active_account_repair_tests {
+    #[test]
+    fn switch_revalidates_the_target_after_waiting_before_touching_live_auth() {
+        let _home = crate::auth::test_support::TestHome::new();
+        let a = StoredAccount::new_api_key("A".into(), "fixture-a".into());
+        let b = StoredAccount::new_api_key("B".into(), "fixture-b".into());
+        let mut store = AccountsStore {
+            active_account_id: Some(a.id.clone()),
+            accounts: vec![a.clone(), b.clone()],
+            ..Default::default()
+        };
+        save_accounts(&store).unwrap();
+        crate::auth::switch_to_account(&a).unwrap();
+        let path = get_codex_auth_file().unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let reject = || {
+            assert!(super::commit_verified_switch(&b, Some(&a.id), false).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+        };
+        let marker = crate::auth::get_config_dir()
+            .unwrap()
+            .join("switch.pending");
+        std::fs::write(&marker, "pending").unwrap();
+        reject();
+        std::fs::remove_file(marker).unwrap();
+        store.accounts[1].auth_data = crate::types::AuthData::ApiKey {
+            key: "rotated".into(),
+        };
+        save_accounts(&store).unwrap();
+        reject();
+        store.accounts.pop();
+        save_accounts(&store).unwrap();
+        reject();
+        store.accounts.push(b.clone());
+        store.active_account_id = None;
+        save_accounts(&store).unwrap();
+        reject();
+    }
+
     use super::{
         get_live_active_account_info, live_auth_matches_account, switch_account_by_id,
         switch_account_if_current, AUTH_OPERATION_LOCK,

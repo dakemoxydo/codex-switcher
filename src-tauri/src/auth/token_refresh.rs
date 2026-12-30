@@ -6,7 +6,7 @@ use chrono::Utc;
 use tokio::time::{sleep, Duration};
 
 use super::{
-    load_accounts, read_current_auth, switch_to_account, sync_active_account_tokens,
+    read_current_auth, switch_to_account, sync_active_account_tokens,
     update_account_chatgpt_tokens, AccountWrite, AUTH_OPERATION_LOCK,
 };
 use crate::types::{
@@ -101,7 +101,7 @@ async fn refresh_chatgpt_tokens_locked(account: &StoredAccount) -> Result<Stored
     };
 
     if current_refresh_token.is_empty() {
-        anyhow::bail!("Missing refresh token for account {}", current.name);
+        anyhow::bail!("Missing account refresh token");
     }
 
     let refreshed = refresh_tokens_with_refresh_token(&current_refresh_token).await?;
@@ -133,9 +133,16 @@ async fn refresh_chatgpt_tokens_locked(account: &StoredAccount) -> Result<Stored
         return Err(error);
     }
 
-    // Re-read active state after the network request before touching auth.json.
-    let is_active = load_accounts()?.active_account_id.as_deref() == Some(account.id.as_str());
-    if is_active {
+    // Keep the check and auth.json update together even across processes.
+    let (_writer, latest) = AccountWrite::begin()?;
+    if !latest
+        .accounts
+        .iter()
+        .any(|a| a.id == updated.id && a.auth_data == updated.auth_data)
+    {
+        anyhow::bail!("Account changed after token refresh. Please retry.");
+    }
+    if latest.active_account_id.as_deref() == Some(account.id.as_str()) {
         if let Err(err) = switch_to_account(&updated) {
             println!("[Auth] Failed to sync active auth.json after token refresh: {err}");
         }

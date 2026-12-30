@@ -176,9 +176,7 @@ async fn parse_usage_response(account_id: &str, response: reqwest::Response) -> 
     let payload: RateLimitStatusPayload =
         serde_json::from_str(&body_text).context("Failed to parse usage response")?;
 
-    let usage = convert_payload_to_usage_info(account_id, payload);
-
-    Ok(usage)
+    Ok(convert_payload_to_usage_info(account_id, payload))
 }
 
 async fn warmup_with_chatgpt_auth(account: &StoredAccount) -> Result<()> {
@@ -191,10 +189,7 @@ async fn warmup_with_chatgpt_auth(account: &StoredAccount) -> Result<()> {
     // challenge and does not indicate stale tokens — refreshing on 403 burns
     // the refresh token and causes a refresh_token_reused error on the next call.
     if response.status() == StatusCode::UNAUTHORIZED {
-        println!(
-            "[Warmup] Unauthorized for account {}, refreshing token and retrying once",
-            fresh_account.name
-        );
+        println!("[Warmup] Unauthorized, refreshing token and retrying once");
         let refreshed_account = refresh_chatgpt_tokens(&fresh_account).await?;
         let (retry_token, retry_account_id) = extract_chatgpt_auth(&refreshed_account)?;
         response = send_chatgpt_warmup_request(retry_token, retry_account_id, true).await?;
@@ -562,10 +557,7 @@ pub async fn refresh_all_usage(accounts: &[StoredAccount]) -> Vec<UsageInfo> {
         .map(|account| async move {
             match get_account_usage(&account).await {
                 Ok(info) => info,
-                Err(e) => {
-                    println!("[Usage] Error for {}: {}", account.name, e);
-                    UsageInfo::error(account.id.clone(), e.to_string())
-                }
+                Err(e) => UsageInfo::error(account.id.clone(), e.to_string()),
             }
         })
         .buffer_unordered(concurrency)

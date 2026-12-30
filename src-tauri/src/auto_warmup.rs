@@ -400,12 +400,9 @@ mod scheduler {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn back_off(account_id: &str, account_name: &str, reason: &str) {
+    fn back_off(account_id: &str, reason: &str) {
         let delay = backoff().record_failure(account_id, Instant::now());
-        eprintln!(
-            "[AutoWarmup] {reason} for {account_name}; next try in {}s",
-            delay.as_secs()
-        );
+        eprintln!("[AutoWarmup] {reason}. Next try in {}s", delay.as_secs());
     }
 
     #[derive(Clone, serde::Serialize)]
@@ -484,22 +481,14 @@ mod scheduler {
                             usage
                         }
                         Err(error) => {
-                            back_off(
-                                &account.id,
-                                &account.name,
-                                &format!("Usage check failed: {error}"),
-                            );
+                            back_off(&account.id, &format!("Usage check failed: {error}"));
                             continue;
                         }
                     }
                 }
             };
             if let Some(error) = &usage.error {
-                back_off(
-                    &account.id,
-                    &account.name,
-                    &format!("Usage check failed: {error}"),
-                );
+                back_off(&account.id, &format!("Usage check failed: {error}"));
                 continue;
             }
 
@@ -537,19 +526,22 @@ mod scheduler {
             match &error {
                 None => {
                     backoff().record_success(&account.id);
-                    println!("[AutoWarmup] Warm-up sent for {}", account.name);
                 }
-                Some(error) => back_off(
-                    &account.id,
-                    &account.name,
-                    &format!("Warm-up failed: {error}"),
-                ),
+                Some(error) => back_off(&account.id, &format!("Warm-up failed: {error}")),
             }
             let _ = app.emit(
                 FINISHED_EVENT,
                 FinishedPayload {
                     account_id: account.id.clone(),
-                    account_name: account.name.clone(),
+                    // Masks may have changed during the network request.
+                    account_name: load_accounts()
+                        .ok()
+                        .filter(|store| !store.masked_account_ids.contains(&account.id))
+                        .and_then(|store| {
+                            store.accounts.into_iter().find(|row| row.id == account.id)
+                        })
+                        .map(|row| row.name)
+                        .unwrap_or_else(|| "Hidden account".into()),
                     kind: window.kind,
                     entry,
                     error,

@@ -545,6 +545,9 @@ pub fn update_account_chatgpt_tokens(
         .find(|a| a.id == account_id)
         .context("Account not found")?;
 
+    if &account.auth_data != expected {
+        anyhow::bail!("Account credentials changed during refresh. Please retry.");
+    }
     match &mut account.auth_data {
         AuthData::ChatGPT {
             id_token: stored_id_token,
@@ -552,13 +555,6 @@ pub fn update_account_chatgpt_tokens(
             refresh_token: stored_refresh_token,
             account_id: stored_account_id,
         } => {
-            if !matches!(expected, AuthData::ChatGPT {
-                id_token, access_token, refresh_token, account_id
-            } if id_token == stored_id_token && access_token == stored_access_token
-                && refresh_token == stored_refresh_token && account_id == stored_account_id)
-            {
-                anyhow::bail!("Account credentials changed during refresh. Please retry.");
-            }
             *stored_id_token = id_token;
             *stored_access_token = access_token;
             *stored_refresh_token = refresh_token;
