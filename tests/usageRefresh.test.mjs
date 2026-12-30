@@ -20,6 +20,7 @@ function mount(t, count = 2, desktop = false) {
   const requests = [];
   const reports = [];
   let mounted = false;
+  let metadataGate;
   const react = {
     useCallback: fn => fn,
     useEffect(effect) {
@@ -38,7 +39,7 @@ function mount(t, count = 2, desktop = false) {
     isTauriRuntime: () => mounted && desktop,
     async invokeBackend(command, args) {
       if (command === "list_accounts") return accounts;
-      if (command === "refresh_account_metadata") return {};
+      if (command === "refresh_account_metadata") return metadataGate ?? {};
       if (command === "report_usage") return reports.push(args.usages);
       if (command !== "get_usage" || !args.deferTray) throw Error(command);
       return new Promise((resolve, reject) => requests.push({
@@ -55,7 +56,7 @@ function mount(t, count = 2, desktop = false) {
   );
   const hook = hooks.useAccounts();
   mounted = true;
-  return { hook, requests, reports, rows, accounts, unmount: () => cleanups.forEach(fn => fn()) };
+  return { hook, requests, reports, rows, accounts, holdMetadata: gate => { metadataGate = gate; }, unmount: () => cleanups.forEach(fn => fn()) };
 }
 
 test("single refresh supersedes a bulk preview and survives a delayed failure and poll", async t => {
@@ -158,4 +159,20 @@ test("a failed single read clears loading and allows polling to recover", async 
   requests[2].succeed("recovered");
   await settle();
   assert.equal(rows.current[0].usage.value, "recovered");
+});
+
+test("late metadata cannot return a superseded quota to warmup", async t => {
+  const { requests, hook, holdMetadata, rows } = mount(t, 1, true);
+  await settle();
+  const gate = Promise.withResolvers();
+  holdMetadata(gate.promise);
+  const old = hook.refreshSingleUsage("0", { refreshMetadata: true });
+  requests[1].succeed("old");
+  await settle();
+  const latest = hook.refreshSingleUsage("0");
+  requests[2].succeed("current");
+  await latest;
+  gate.resolve({});
+  assert.match((await old).error, /superseded/);
+  assert.equal(rows.current[0].usage.value, "current");
 });

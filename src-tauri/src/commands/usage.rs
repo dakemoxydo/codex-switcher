@@ -52,9 +52,7 @@ pub async fn get_usage(
     // The dashboard reports only readings still current when its refresh settles.
     // Other callers, including the tray popup, need the immediate update.
     #[cfg(desktop)]
-    if defer_tray == Some(true) {
-        crate::auto_warmup::observe_usage(&usage);
-    } else {
+    if defer_tray != Some(true) {
         crate::tray::ingest_usage(&app, vec![usage.clone()]);
     }
     #[cfg(not(desktop))]

@@ -264,7 +264,9 @@ export function useAccounts() {
       );
       reportUsageToTray([usage]);
       await metadataPromise;
-      return usage;
+      return usageOwners.current.get(accountId) === owner
+        ? usage
+        : buildUsageError(accountId, "Usage refresh superseded", account?.plan_type ?? null);
     } catch (err) {
       if (usageOwners.current.get(accountId) !== owner) throw err;
       console.error("Failed to refresh single usage:", err);
