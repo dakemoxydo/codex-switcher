@@ -20,7 +20,7 @@ use commands::{
     complete_close_behavior, complete_login, delete_account, export_accounts_full_encrypted_file,
     export_accounts_slim_text, get_account_reset_credits, get_account_usage_stats,
     get_active_account_info, get_dock_display_mode, get_masked_account_ids, get_only_app_tab,
-    get_usage, hide_tray_window, import_accounts_full_encrypted_file, import_accounts_slim_text,
+    get_usage, get_usage_batch, hide_tray_window, import_accounts_full_encrypted_file, import_accounts_slim_text,
     kill_codex_processes, list_accounts, open_codex_recovery_conversation, open_main_window,
     prepare_codex_session_recovery, provider_auto_warmup, provider_check_processes,
     provider_clear_auth, provider_delete_account, provider_get_usage, provider_import_current,
@@ -113,6 +113,7 @@ pub fn run() {
             cancel_login,
             // Usage
             get_usage,
+            get_usage_batch,
             commands::routing::check_routing,
             commands::routing::stop_routing,
             get_account_usage_stats,
