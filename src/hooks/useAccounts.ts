@@ -1,4 +1,4 @@
-import { createUsageBatch } from "../lib/usageBatch.ts";
+import { createUsageBatch, readDesktopUsage } from "../lib/usageBatch.ts";
 import { useState, useEffect, useCallback, useRef } from "react";
 import type {
   AccountInfo,
@@ -186,25 +186,35 @@ export function useAccounts() {
           )
         );
 
-        await runWithConcurrency(
-          list,
-          async (account) => {
-            try {
-              const usage = await invokeBackend<UsageInfo>("get_usage", {
-                accountId: account.id,
-              });
-              batch.add(account.id, usage);
-            } catch (err) {
-              console.error("Failed to refresh usage:", err);
-              const message = err instanceof Error ? err.message : String(err);
-              batch.add(
-                account.id,
-                buildUsageError(account.id, message, account.plan_type ?? null)
-              );
-            }
-          },
-          maxConcurrentUsageRequests
-        );
+        if (isTauriRuntime() && accountIdSet.size > 1) {
+          await readDesktopUsage(list, batch.add, buildUsageError, async (accountIds, receive) => {
+            const { Channel } = await import("@tauri-apps/api/core");
+            return invokeBackend<UsageInfo[]>("get_usage_batch", {
+              accountIds,
+              preview: new Channel<UsageInfo>(receive),
+            });
+          });
+        } else {
+          await runWithConcurrency(
+            list,
+            async (account) => {
+              try {
+                const usage = await invokeBackend<UsageInfo>("get_usage", {
+                  accountId: account.id,
+                });
+                batch.add(account.id, usage);
+              } catch (err) {
+                console.error("Failed to refresh usage:", err);
+                const message = err instanceof Error ? err.message : String(err);
+                batch.add(
+                  account.id,
+                  buildUsageError(account.id, message, account.plan_type ?? null)
+                );
+              }
+            },
+            maxConcurrentUsageRequests
+          );
+        }
 
         reportUsageToTray(batch.finish());
         await metadataPromise;

@@ -47,3 +47,33 @@ export function createUsageBatch(
     },
   };
 }
+
+// The final response repeats the previews. Accept each requested account once,
+// including when a channel notification arrives after the command completes.
+export async function readDesktopUsage(
+  accounts: readonly { id: string; plan_type?: string | null }[],
+  add: (id: string, usage: UsageInfo) => void,
+  buildError: (id: string, message: string, plan: string | null) => UsageInfo,
+  request: (ids: string[], preview: (usage: UsageInfo) => void) => Promise<UsageInfo[]>,
+) {
+  const pending = new Map(accounts.map((account) => [account.id, account]));
+  const receive = (usage: UsageInfo) => {
+    const account = pending.get(usage.account_id);
+    if (!account) return;
+    pending.delete(account.id);
+    add(account.id, usage.error && !usage.plan_type
+      ? { ...usage, plan_type: account.plan_type ?? null }
+      : usage);
+  };
+  let failure = "Missing usage response";
+  try {
+    const results = await request([...pending.keys()], receive);
+    results.forEach(receive);
+  } catch (err) {
+    failure = err instanceof Error ? err.message : String(err);
+  }
+  for (const account of pending.values()) {
+    add(account.id, buildError(account.id, failure, account.plan_type ?? null));
+  }
+  pending.clear();
+}

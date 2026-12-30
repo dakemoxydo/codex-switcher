@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createUsageBatch } from "../src/lib/usageBatch.ts";
+import { createUsageBatch, readDesktopUsage } from "../src/lib/usageBatch.ts";
 import type { UsageInfo } from "../src/types/index.ts";
 
 const reading = (account_id: string, error: string | null = null) =>
@@ -50,4 +50,40 @@ test("superseded reads cannot overwrite the dashboard or tray", (t) => {
   newer.add("a", fresh);
   assert.deepEqual(newer.finish(), [fresh]);
   assert.equal(owners.size, 0);
+});
+
+test("desktop preview and complete reply resolve only requested accounts once", async () => {
+  const rows: UsageInfo[] = [];
+  let late!: (usage: UsageInfo) => void;
+  await readDesktopUsage(
+    [{ id: "a" }, { id: "b", plan_type: "plus" }, { id: "a" }],
+    (_, usage) => rows.push(usage),
+    reading,
+    async (ids, preview) => {
+      assert.deepEqual(ids, ["a", "b"]);
+      late = preview;
+      preview(reading("other"));
+      preview(reading("a"));
+      return [reading("b", "offline"), reading("a")];
+    },
+  );
+  late(reading("b"));
+  assert.deepEqual(rows, [reading("a"), { ...reading("b", "offline"), plan_type: "plus" }]);
+});
+
+test("dropped desktop command keeps healthy previews and finishes missing accounts", async () => {
+  const rows: UsageInfo[] = [];
+  let late!: (usage: UsageInfo) => void;
+  await readDesktopUsage(
+    [{ id: "a" }, { id: "b" }],
+    (_, usage) => rows.push(usage),
+    reading,
+    async (_, preview) => {
+      late = preview;
+      preview(reading("b"));
+      throw new Error("disconnected");
+    },
+  );
+  late(reading("a"));
+  assert.deepEqual(rows, [reading("b"), reading("a", "disconnected")]);
 });
