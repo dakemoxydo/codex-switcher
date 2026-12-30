@@ -79,6 +79,7 @@ fn version(_: &File) -> Option<Version> {
 }
 
 fn lookup(snapshot: &mut Option<Snapshot>, id: &str) -> Result<StoredAccount> {
+    crate::auth::check_pending_switch()?;
     let path = get_accounts_file()?;
     let read_version = || File::open(&path).ok().as_ref().and_then(version);
     let current = read_version();
@@ -155,6 +156,22 @@ mod tests {
         save_accounts(&store).unwrap();
         let ids = store.accounts.iter().map(|a| a.id.clone()).collect();
         (home, store, ids)
+    }
+
+    #[test]
+    fn a_switch_pending_in_another_build_blocks_cached_and_uncached_reads() {
+        let (_home, _store, ids) = fixture();
+        let mut rows = usage_accounts(ids);
+        rows.next().unwrap().1.unwrap();
+        let marker = crate::auth::get_config_dir()
+            .unwrap()
+            .join("switch.pending");
+        fs::write(&marker, "broken").unwrap();
+        assert!(rows.next().unwrap().1.is_err());
+        assert!(load_accounts().is_err());
+        assert!(marker.exists());
+        fs::remove_file(marker).unwrap();
+        rows.next().unwrap().1.unwrap();
     }
 
     #[test]

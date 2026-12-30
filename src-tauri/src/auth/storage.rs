@@ -87,11 +87,22 @@ pub fn get_settings_file() -> Result<PathBuf> {
     Ok(get_config_dir()?.join("settings.json"))
 }
 
+// Other Switcher builds can be interrupted between updating auth.json and
+// accounts.json. This branch does not own their switch transaction. Never
+// consume a cached credential or overwrite that state while recovery is due.
+pub(crate) fn check_pending_switch() -> Result<()> {
+    if get_config_dir()?.join("switch.pending").try_exists()? {
+        anyhow::bail!("An account switch is pending. Reopen the Switcher build that started it to finish recovery.");
+    }
+    Ok(())
+}
+
 /// Load the accounts store from disk
 pub fn load_accounts() -> Result<AccountsStore> {
+    check_pending_switch()?;
     let path = get_accounts_file()?;
 
-    if !path.exists() {
+    if !path.try_exists()? {
         return Ok(AccountsStore::default());
     }
 
@@ -164,6 +175,15 @@ pub(crate) struct AccountWrite {
     _lock: fs::File,
 }
 
+const STAGING_PREFIX: &str = ".switcher-accounts-";
+const STAGING_CHARS: usize = 16;
+
+fn staging_file() -> tempfile::Builder<'static, 'static> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(STAGING_PREFIX).rand_bytes(STAGING_CHARS);
+    builder
+}
+
 impl AccountWrite {
     fn lock() -> Result<Self> {
         let file = open_account_lock()?;
@@ -178,13 +198,30 @@ impl AccountWrite {
 
     pub(crate) fn save(&self, store: &AccountsStore) -> Result<()> {
         use std::io::Write;
+        check_pending_switch()?;
         let path = get_accounts_file()?;
+        // All writers acquire the lock before staging. Only our own interrupted
+        // writes can have this exact filename pattern while we hold it.
+        for entry in fs::read_dir(get_config_dir()?)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if name
+                .to_str()
+                .and_then(|s| s.strip_prefix(STAGING_PREFIX))
+                .is_some_and(|s| {
+                    s.len() == STAGING_CHARS && s.bytes().all(|c| c.is_ascii_alphanumeric())
+                })
+                && entry.file_type()?.is_file()
+            {
+                fs::remove_file(entry.path()).context("Cannot clear interrupted account write")?;
+            }
+        }
         let content =
             serde_json::to_string_pretty(store).context("Failed to serialize accounts store")?;
         #[cfg(windows)]
         let mut tmp = windows_store::replacement(&path)?;
         #[cfg(not(windows))]
-        let mut tmp = tempfile::NamedTempFile::new_in(get_config_dir()?)?;
+        let mut tmp = staging_file().tempfile_in(get_config_dir()?)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -221,7 +258,7 @@ mod windows_store {
     // Keep an existing file's access rules, including disabled inheritance.
     // No other reader can open the staging file while it is being prepared.
     pub(super) fn replacement(path: &Path) -> io::Result<tempfile::NamedTempFile> {
-        let tmp = tempfile::Builder::new().make_in(path.parent().unwrap(), |p| {
+        let tmp = super::staging_file().make_in(path.parent().unwrap(), |p| {
             fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -484,7 +521,6 @@ pub fn update_account_metadata(
     let updated = account.clone();
     if changed {
         writer.save(&store)?;
-        println!("[Account] Saved updated metadata for: {}", updated.name);
     }
     Ok(updated)
 }
@@ -492,6 +528,7 @@ pub fn update_account_metadata(
 /// Update ChatGPT OAuth tokens for an account and return the updated account.
 pub fn update_account_chatgpt_tokens(
     account_id: &str,
+    expected: &AuthData,
     id_token: String,
     access_token: String,
     refresh_token: String,
@@ -515,6 +552,13 @@ pub fn update_account_chatgpt_tokens(
             refresh_token: stored_refresh_token,
             account_id: stored_account_id,
         } => {
+            if !matches!(expected, AuthData::ChatGPT {
+                id_token, access_token, refresh_token, account_id
+            } if id_token == stored_id_token && access_token == stored_access_token
+                && refresh_token == stored_refresh_token && account_id == stored_account_id)
+            {
+                anyhow::bail!("Account credentials changed during refresh. Please retry.");
+            }
             *stored_id_token = id_token;
             *stored_access_token = access_token;
             *stored_refresh_token = refresh_token;
@@ -574,6 +618,46 @@ pub fn set_masked_account_ids(ids: Vec<String>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_interrupted_write_is_cleared_without_touching_other_files() {
+        let _home = crate::auth::test_support::TestHome::new();
+        let dir = super::get_config_dir().unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let (_, orphan) = super::staging_file()
+            .tempfile_in(&dir)
+            .unwrap()
+            .keep()
+            .unwrap();
+        let other = dir.join(".switcher-accounts-user-backup");
+        std::fs::write(&other, "keep").unwrap();
+        super::save_accounts(&AccountsStore::default()).unwrap();
+        assert!(!orphan.exists());
+        assert_eq!(std::fs::read_to_string(other).unwrap(), "keep");
+    }
+
+    #[test]
+    fn a_late_token_response_cannot_overwrite_a_new_login() {
+        let _home = crate::auth::test_support::TestHome::new();
+        let original = account("sample", "workspace", "old");
+        let mut current = original.clone();
+        current.auth_data = account("sample", "workspace", "new").auth_data;
+        super::add_account(current).unwrap();
+        assert!(super::update_account_chatgpt_tokens(
+            &original.id,
+            &original.auth_data,
+            "late".into(),
+            "late".into(),
+            "late".into(),
+            None,
+            None,
+            None,
+            None
+        )
+        .is_err());
+        let saved = super::get_account(&original.id).unwrap().unwrap();
+        assert_eq!(refresh_token(&saved), "refresh-new");
+    }
+
     #[test]
     fn masking_cannot_restore_an_account_deleted_by_another_writer() {
         let home = crate::auth::test_support::TestHome::new();

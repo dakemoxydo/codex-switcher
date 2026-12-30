@@ -117,6 +117,7 @@ async fn refresh_chatgpt_tokens_locked(account: &StoredAccount) -> Result<Stored
 
     let updated = update_account_chatgpt_tokens(
         &account.id,
+        &current.auth_data,
         next.id_token,
         next.access_token,
         next.refresh_token,
@@ -125,7 +126,6 @@ async fn refresh_chatgpt_tokens_locked(account: &StoredAccount) -> Result<Stored
         claims.plan_type,
         claims.subscription_expires_at,
     )?;
-    println!("[Auth] Refreshed OAuth tokens for: {}", updated.name);
 
     // Refresh tokens can be single-use. Persist a rotated replacement before
     // reporting an unusable ID token, so a later retry can still recover.
